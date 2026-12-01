@@ -1,15 +1,15 @@
 # Design
 
-Implemented: `src/db.ts` (schema, status changes), `src/workflow.ts` (queue), `src/tools/` (six tools).
+Implemented: `src/db.ts` (schema, status changes), `src/workflow.ts` (queue), `src/tools/` (nine tools).
 
 ## Concepts
 
 - **Content Reference**: something we picked up elsewhere (a competitor post, an article). Has a URL,
-  a short note and **labels**. Filed by a scout agent or a human.
+  a short note, **labels** and a **reviewed** flag. Filed by a scout agent, a researcher or a human.
 - **Content Idea**: where content creation starts. Built from one or more references (merged by label
   or picked by hand) plus a human's research direction. This is the card on the board.
 - **Document**: research material the researcher attaches to an idea.
-- **Feedback**: a human comment on an idea, to be addressed.
+- **Feedback**: a human comment on an idea, written in the UI, that an agent must address.
 
 References are cheap and noisy; ideas are a human decision to invest effort.
 
@@ -67,20 +67,47 @@ Nine tools in total. The team works on **one task at a time** by default.
 
 One `feedback` table, one row per comment, tagged with the `stage` it belongs to (`research` or `pr`).
 
-1. **Human (UI)** adds comments, then sends the idea back: research stage → `research_todo`,
-   PR stage → `rework`. (Approving instead moves it forward.)
-2. **Agent** calls `get_task`; the result includes that idea's **open** feedback
-   for its own stage only.
-3. Agent does the work, calls `resolve_feedback({ ids })` for each comment it addressed (optionally
-   with a short reply), then `research_complete` / `writing_complete`.
-4. Human sees resolved vs open comments in the UI and approves or sends it back again.
+1. **Human (UI)** adds comments with the matching `stage`, then sends the idea back: research stage →
+   `research_todo`, PR stage → `rework`. (Approving instead moves it forward.)
+2. **Agent** calls `get_task`. The result has an `open_feedback` list: unresolved comments for the phase it
+   is working on (`research` comments for the researcher, `pr` comments for the writer), each with `id`,
+   `body`, `author` and `created_at`. Comments from the other stage are never shown.
+3. Agent does the work, then calls `resolve_feedback({ items: [{ id, reply? }] })` for each comment it
+   addressed, then `research_complete` / `writing_complete`.
+4. Human sees resolved vs open comments and replies in the UI and approves or sends it back again.
 
 Completing with open feedback left is rejected, so nothing gets silently skipped.
+
+Things to know:
+
+- Feedback only reaches an agent once the idea is **sent back**. A comment left on an idea that is waiting in
+  `research_review` or `pr_review` is not picked up until the status changes.
+- Calling `get_task` again reloads the task, so a comment added while an agent is working shows up on its next
+  `get_task` call.
+- A comment with the wrong `stage` is invisible to the agent that needs it, so the UI must set it correctly.
 
 Every reference has a **reviewed** flag (`reviewed_at`, empty until a human sets it in the UI). Agents can't set it;
 `get_task` and `search` show it as `reviewed: true/false`, so you can go through unreviewed references yourself,
 including ones the researcher added, before an idea moves forward. It is a signal, not a lock: nothing is blocked
 automatically. The schema version is 2; older databases are upgraded on first use.
+
+## What the UI writes
+
+The UI (a Page) writes to the same file. It does these, following the status changes in `src/db.ts`
+(`TRANSITIONS`) and writing an `event` row for each:
+
+| Human action               | Writes                                                                                      |
+| -------------------------- | ------------------------------------------------------------------------------------------- |
+| Mark a reference reviewed  | `reference.reviewed_at = now`                                                               |
+| Label / dismiss a reference| rows in `reference_label`; `reference.status = 'dismissed'`                                  |
+| Create an idea             | `idea` (created_by `human`) + `idea_reference` rows; starts in `research_todo`              |
+| Send research back         | `feedback` (stage `research`) + status `research_todo`                                      |
+| Approve angle and slug     | `idea.angle`, `idea.slug` (editable), status `writing_todo`                                 |
+| Request PR changes         | `feedback` (stage `pr`) + status `rework`, `revision + 1`                                   |
+| Approve the PR             | status `done`                                                                               |
+| Cancel an idea             | status `cancelled`                                                                          |
+
+`npm run human` (`scripts/human.ts`) does these against the same database and is a working reference.
 
 ## Data (one SQLite file)
 

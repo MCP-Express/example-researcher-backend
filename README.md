@@ -4,7 +4,7 @@ A human-in-the-loop content pipeline. AI agents do the research and writing on a
 decides at every gate. Flow control is handled by an MCP server, so agents can only do the steps meant
 for them and can never approve their own work.
 
-> **Status: implemented, not yet deployed.** The nine tools are built and tested
+> **Status: tools implemented, not yet deployed.** The nine agent tools are built and tested
 > locally. See [DESIGN.md](DESIGN.md) for tools, data model and rules. The human UI (Pages) is next.
 
 ## General
@@ -47,10 +47,18 @@ Scout logs references ──► Human labels them, creates an Idea ──► Res
 1. **Scout** logs content it finds. Duplicate URLs are ignored.
 2. **Human** reviews references (marks them reviewed, labels, dismisses) and creates a *Content Idea* from one or more of them,
    with a research direction.
-3. **Researcher** is started by the cron, researches, attaches documents, and submits proposed angles and a slug.
-4. **Human** approves the angle and slug, or sends it back with feedback.
+3. **Researcher** is started by the cron, researches, links references and attaches documents, and submits
+   proposed angles and a slug. Any new references it finds start unreviewed, for you to check.
+4. **Human** approves the angle and slug, or sends it back with feedback comments.
 5. **Writer** is started by the cron, writes the content, opens a pull request and records the link.
 6. **Human** reviews the PR. Feedback sends it back to the writer; approval finishes the idea.
+
+## How feedback reaches the agents
+
+You write comments in the UI and send the idea back. The next `get_task` returns them in `open_feedback`
+(research comments to the researcher, PR comments to the writer). The agent addresses each one, calls
+`resolve_feedback`, and only then can it complete the step. Comments on an idea that is merely waiting for
+your review are picked up once you send it back. Details are in [DESIGN.md](DESIGN.md).
 
 ## Develop
 
