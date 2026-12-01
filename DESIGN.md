@@ -27,7 +27,7 @@ the same SQLite file. The tools only allow the status changes an agent may make.
 | Phase    | Agent tools (MCP)                                | Human step (UI)                             |
 | -------- | ------------------------------------------------ | ------------------------------------------- |
 | Scout    | `log_new_reference`                              | label, dismiss, create idea from references |
-| Research | `get_task`, `add_research_document`, `research_complete` | review research, approve angle or send back |
+| Research | `get_task`, `add_research_document`, `research_complete` | review research, approve angle **and slug** (editable) or send back |
 | Writing  | `get_task`, `writing_complete`                   | review PR, give feedback, approve           |
 | Both     | `resolve_feedback`                               |                                             |
 
@@ -42,12 +42,13 @@ Six tools in total. The team works on **one task at a time** by default.
   2. Else, if fewer than `MAX_ACTIVE_TASKS` are in progress, **start** the next waiting one and return it
      with `fresh: true`. Order: `rework`, then `writing_todo`, then `research_todo`; oldest first.
   3. Else return `null`.
-  The task's `status` tells the cron which agent to run. The result includes the idea's references,
+  The task's `status` tells the cron which agent to run. The result includes the approved angle and slug (for writing), the idea's references,
   documents and open feedback for that stage. A task in progress longer than `TASK_LEASE_MINUTES`
   is considered abandoned and goes back to its waiting status, so a crashed agent never blocks the team.
   The cron should only start an agent when `fresh` is true, otherwise it would double-start one.
 - `add_research_document`: attaches a document to the current idea.
-- `research_complete`: summary + proposed angles, moves the idea to `research_review`.
+- `research_complete`: summary, proposed angles and a **slug** (lowercase, hyphens, e.g. `how-to-pick-a-vector-db`).
+  Rejected if another idea already uses the slug. Moves the idea to `research_review`.
 - `writing_complete`: PR link, moves the idea to `pr_review`.
 - `resolve_feedback`: marks feedback comments addressed, with an optional reply.
 - Every status change goes through one checked function and is written to `event`.
@@ -83,7 +84,10 @@ CREATE TABLE idea (
   status TEXT NOT NULL DEFAULT 'research_todo' CHECK (status IN
     ('research_todo','researching','research_review','writing_todo',
      'writing','pr_review','rework','done','cancelled')),
-  angle TEXT, repo TEXT, pr_url TEXT, revision INTEGER NOT NULL DEFAULT 0,
+  proposed_angles TEXT,  -- JSON array, from the researcher
+  angle TEXT,            -- approved by a human
+  slug TEXT UNIQUE,      -- proposed by the researcher, approved by a human
+  pr_url TEXT, revision INTEGER NOT NULL DEFAULT 0,
   claimed_by TEXT, lease_expires_at TEXT,
   created_by TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );
@@ -124,6 +128,6 @@ override with `DB_PATH` locally). Skills for the scout, researcher and writer ro
 
 1. **More than one active task:** with `MAX_ACTIVE_TASKS > 1`, `get_task` would need a worker id to know
    which in-progress task is the caller's. Not needed for the default of 1.
-2. **Target repo:** one global repo, or set per idea?
 
 Resolved: the UI is an MCP Express Page that opens the same SQLite file directly.
+The writer agent already knows the single content repo and how to write into it; it only needs the approved slug.
