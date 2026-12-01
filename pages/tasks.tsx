@@ -221,8 +221,7 @@ const CSS = `
   border: 0; border-radius: 0; padding: 8px 12px; font-weight: 400;
 }
 .idea-row:hover { background: var(--mx-subtle); }
-.idea-row .chev { color: var(--mx-muted); font-size: .75rem; transition: transform .1s; }
-.idea-row[aria-expanded='true'] .chev { transform: rotate(90deg); }
+.idea-row .chev { color: var(--mx-muted); font-size: 1rem; }
 .idea-main { min-width: 0; }
 .idea-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .idea-sub { color: var(--mx-muted); font-size: .8125rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -247,8 +246,22 @@ const CSS = `
 .opt { flex-direction: row; align-items: flex-start; gap: 8px; font-weight: 400; }
 .opt input { margin-top: 3px; }
 .hint { font-size: .8125rem; color: var(--mx-muted); }
-.flash { font-size: .8125rem; margin: 12px 0 0; }
-.flash.ok { color: #15803d; }
+.banner { display: flex; align-items: center; gap: 12px; border: 1px solid #15803d; color: #15803d; border-radius: var(--mx-radius); padding: 8px 12px; }
+.banner span { flex: 1; }
+.backdrop { position: fixed; inset: 0; background: rgba(24, 24, 27, .45); display: flex; align-items: stretch; justify-content: center; padding: 16px; z-index: 10; }
+.dialog { background: var(--mx-bg); border: 1px solid var(--mx-border); border-radius: 12px; width: min(1200px, 100%); height: 100%; display: flex; flex-direction: column; outline: none; }
+.dialog-head { display: flex; align-items: flex-start; gap: 12px; padding: 16px 16px 12px; }
+.dialog-head h2 { margin: 0; font-size: 1.125rem; flex: 1; overflow-wrap: anywhere; }
+.tabs { display: flex; gap: 4px; padding: 0 12px; border-bottom: 1px solid var(--mx-border); overflow-x: auto; flex-shrink: 0; }
+.tabs button { background: transparent; color: var(--mx-muted); border: 0; border-bottom: 2px solid transparent; border-radius: 0; padding: 8px 10px; white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.tabs button[aria-selected='true'] { color: var(--mx-fg); border-bottom-color: var(--mx-accent); font-weight: 600; }
+.tabs button.attn::after { content: ' •'; color: var(--mx-accent); }
+.dialog .idea-detail { background: transparent; padding: 4px 24px 24px; overflow: auto; flex: 1; min-height: 0; font-size: .9375rem; line-height: 1.6; }
+.dialog .idea-detail dl { grid-template-columns: 160px minmax(0, 1fr); }
+.dialog .doc-box { max-height: none; padding: 16px 20px; max-width: 80ch; }
+.dialog .review-panel { max-width: 720px; }
+.dialog .review-panel textarea { min-height: 140px; }
+@media (max-width: 640px) { .backdrop { padding: 0; } .dialog { border-radius: 0; border: 0; } }
 @media (max-width: 640px) {
   .idea-row { grid-template-columns: 16px minmax(0, 1fr) auto; }
   .idea-row .idea-when { display: none; }
@@ -415,21 +428,44 @@ function ReviewPanel({ idea, onChanged }: { idea: Idea; onChanged: (msg: string)
   )
 }
 
-function Detail({
+function IdeaDialog({
   idea,
-  flash,
+  onClose,
   onChanged,
 }: {
   idea: Idea
-  flash: string | null
+  onClose: () => void
   onChanged: (msg: string) => void
 }) {
   const fb = useQuery(DB, FEEDBACK_SQL, [idea.id])
   const docs = useQuery(DB, DOCS_SQL, [idea.id])
   const feedback: any[] = fb.rows ?? []
-  const documents: any[] = docs.rows ?? []
-  const summary = documents.find(d => d.kind === 'summary')
-  const others = documents.filter(d => d.kind !== 'summary')
+  const documents: any[] = [...(docs.rows ?? [])].sort(
+    (x, y) => Number(y.kind === 'summary') - Number(x.kind === 'summary') || x.id - y.id,
+  )
+  const needsReview = REVIEW_STATUSES.includes(idea.status)
+  const [tab, setTab] = useState(needsReview ? 'review' : 'overview')
+  const box = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    box.current?.focus()
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  const tabs: { id: string; label: string; attn?: boolean }[] = [
+    ...(needsReview ? [{ id: 'review', label: 'Review', attn: true }] : []),
+    { id: 'overview', label: 'Overview' },
+    ...documents.map(d => ({
+      id: `doc-${d.id}`,
+      label: d.kind === 'summary' ? 'Research summary' : d.title || `Document ${d.id}`,
+    })),
+  ]
+  const current = tabs.some(t => t.id === tab) ? tab : 'overview'
+  const doc = documents.find(d => `doc-${d.id}` === current)
 
   const items: [string, string | null][] = [
     ['Direction', idea.direction],
@@ -445,64 +481,79 @@ function Detail({
     ['Updated', fmt(idea.updated_at)],
   ]
 
-  const changed = (msg: string) => {
-    fb.refetch()
-    docs.refetch()
-    onChanged(msg)
-  }
-
   return (
-    <div className='idea-detail'>
-      {flash ? <p className='flash ok' role='status'>{flash}</p> : null}
+    <div className='backdrop' onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
+      <div className='dialog' role='dialog' aria-modal='true' aria-labelledby='dialog-title' tabIndex={-1} ref={box}>
+        <div className='dialog-head'>
+          <h2 id='dialog-title'>{idea.title}</h2>
+          <span className='tag'>{humanize(idea.status)}</span>
+          <button type='button' className='secondary' onClick={onClose}>Close</button>
+        </div>
 
-      <dl>
-        {items
-          .filter(([, v]) => v != null && v !== '')
-          .map(([k, v]) => (
-            <Fragment key={k}>
-              <dt>{k}</dt>
-              <dd>{v}</dd>
-            </Fragment>
+        <div className='tabs' role='tablist' aria-label='Idea sections'>
+          {tabs.map(t => (
+            <button
+              key={t.id}
+              type='button'
+              role='tab'
+              aria-selected={current === t.id}
+              className={t.attn ? 'attn' : undefined}
+              title={t.label}
+              onClick={() => setTab(t.id)}
+            >
+              {t.label}
+            </button>
           ))}
-      </dl>
+        </div>
 
-      {summary?.content ? (
-        <>
-          <h3>Research summary</h3>
-          <div className='doc-box'>{summary.content}</div>
-        </>
-      ) : null}
+        <div className='idea-detail' role='tabpanel'>
+          {current === 'review' && needsReview ? (
+            <ReviewPanel idea={idea} onChanged={msg => { fb.refetch(); docs.refetch(); onChanged(msg) }} />
+          ) : null}
 
-      {others.length > 0 ? (
-        <>
-          <h3>Documents</h3>
-          <ul style={{ margin: 0, paddingLeft: 18 }}>
-            {others.map(d => (
-              <li key={d.id}>
-                {d.title} <span className='muted'>· {d.kind}{d.url ? ` · ${d.url}` : ''}</span>
-              </li>
-            ))}
-          </ul>
-        </>
-      ) : null}
+          {current === 'overview' ? (
+            <>
+              <dl>
+                {items
+                  .filter(([, v]) => v != null && v !== '')
+                  .map(([k, v]) => (
+                    <Fragment key={k}>
+                      <dt>{k}</dt>
+                      <dd>{v}</dd>
+                    </Fragment>
+                  ))}
+              </dl>
+              <h3>Feedback</h3>
+              {feedback.length === 0 ? (
+                <p className='muted'>No feedback yet.</p>
+              ) : (
+                feedback.map(f => (
+                  <div key={f.id} className='fb'>
+                    <div className='meta'>
+                      {f.stage === 'pr' ? 'PR' : 'Research'} · {f.author} · {fmt(f.created_at)} ·{' '}
+                      {f.resolved_at ? `resolved ${fmt(f.resolved_at)}` : 'open'}
+                    </div>
+                    <div className='body'>{f.body}</div>
+                    {f.reply ? <div className='meta'>Reply: {f.reply}</div> : null}
+                  </div>
+                ))
+              )}
+            </>
+          ) : null}
 
-      {feedback.length > 0 ? (
-        <>
-          <h3>Feedback</h3>
-          {feedback.map(f => (
-            <div key={f.id} className='fb'>
-              <div className='meta'>
-                {f.stage === 'pr' ? 'PR' : 'Research'} · {f.author} · {fmt(f.created_at)} ·{' '}
-                {f.resolved_at ? `resolved ${fmt(f.resolved_at)}` : 'open'}
-              </div>
-              <div className='body'>{f.body}</div>
-              {f.reply ? <div className='meta'>Reply: {f.reply}</div> : null}
-            </div>
-          ))}
-        </>
-      ) : null}
+          {doc ? (
+            <>
+              <h3>{doc.kind}{doc.url ? ` · ${doc.url}` : ''}</h3>
+              {doc.content ? <div className='doc-box'>{doc.content}</div> : <p className='muted'>This document has no text content.</p>}
+            </>
+          ) : null}
 
-      {REVIEW_STATUSES.includes(idea.status) ? <ReviewPanel idea={idea} onChanged={changed} /> : null}
+          {docs.loading && !docs.data ? <p className='muted'>Loading…</p> : null}
+          {fb.error || docs.error ? (
+            <p className='mx-error'>Couldn’t load details: {(fb.error || docs.error)!.message}</p>
+          ) : null}
+        </div>
+      </div>
     </div>
   )
 }
@@ -510,7 +561,7 @@ function Detail({
 export default function Page() {
   const [limit, setLimit] = useState(PAGE_SIZE)
   const [open, setOpen] = useState<number | null>(null)
-  const [flash, setFlash] = useState<{ id: number; text: string } | null>(null)
+  const [banner, setBanner] = useState<string | null>(null)
   const [checkedAt, setCheckedAt] = useState<Date | null>(null)
 
   const stats = useQuery(DB, STATS_SQL, NO_PARAMS)
@@ -551,6 +602,21 @@ export default function Page() {
     stats.refetch()
     list.refetch()
   }
+  const openIdea = ideas.find(i => i.id === open) ?? null
+
+  // A successful action closes the dialog and shows a note on the page; a failure keeps the dialog open.
+  const onChanged = (msg: string) => {
+    if (msg) {
+      setOpen(null)
+      setBanner(msg)
+    }
+    refetchAll()
+  }
+  useEffect(() => {
+    if (!banner) return
+    const t = setTimeout(() => setBanner(null), 10_000)
+    return () => clearTimeout(t)
+  }, [banner])
 
   return (
     <div className='ideas stack'>
@@ -566,6 +632,13 @@ export default function Page() {
           {loading && statsData ? 'Refreshing…' : 'Refresh'}
         </button>
       </header>
+
+      {banner ? (
+        <div className='banner' role='status'>
+          <span>{banner}</span>
+          <button type='button' className='secondary' onClick={() => setBanner(null)}>Dismiss</button>
+        </div>
+      ) : null}
 
       {error ? (
         <div className='mx-error row'>
@@ -610,7 +683,6 @@ export default function Page() {
           <>
             <ul className={list.loading ? 'idea-list is-refreshing' : 'idea-list'} aria-label='Ideas'>
               {ideas.map(idea => {
-                const isOpen = open === idea.id
                 const updated = parseDate(idea.updated_at)
                 const active = !!idea.is_active
                 const expiredClaim = !!idea.is_expired
@@ -620,11 +692,10 @@ export default function Page() {
                     <button
                       type='button'
                       className='idea-row'
-                      aria-expanded={isOpen}
-                      aria-controls={`idea-${idea.id}`}
-                      onClick={() => setOpen(isOpen ? null : idea.id)}
+                      aria-haspopup='dialog'
+                      onClick={() => setOpen(idea.id)}
                     >
-                      <span className='chev' aria-hidden='true'>▶</span>
+                      <span className='chev' aria-hidden='true'>›</span>
                       <span className='idea-main'>
                         <div className='idea-title' title={idea.title}>{idea.title}</div>
                         <div className='idea-sub' title={idea.direction}>{idea.direction}</div>
@@ -641,18 +712,6 @@ export default function Page() {
                         {updated ? relative(updated) : '—'}
                       </span>
                     </button>
-                    {isOpen ? (
-                      <div id={`idea-${idea.id}`}>
-                        <Detail
-                          idea={idea}
-                          flash={flash && flash.id === idea.id ? flash.text : null}
-                          onChanged={msg => {
-                            setFlash(msg ? { id: idea.id, text: msg } : null)
-                            refetchAll()
-                          }}
-                        />
-                      </div>
-                    ) : null}
                   </li>
                 )
               })}
@@ -673,6 +732,8 @@ export default function Page() {
       ) : loading ? (
         <p className='muted'>Loading ideas…</p>
       ) : null}
+
+      {openIdea ? <IdeaDialog key={openIdea.id} idea={openIdea} onClose={() => setOpen(null)} onChanged={onChanged} /> : null}
     </div>
   )
 }

@@ -46,6 +46,10 @@ Ten tools in total. The team works on **one task at a time** by default.
   references start **unreviewed**.
 - `create_idea`: an agent can add an idea (title, research direction, optional reference ids) on the user's
   behalf or for itself. It starts in `research_todo` and is recorded as created by `agent`, so the UI can show it.
+  Optional, for splitting a big idea whose research is already done: `initial_status: "research_review"` with a
+  `research_summary` (stored as the idea's summary document) starts it in `research_review`, so it skips the
+  research queue and waits for the human to approve an angle and slug. `document_ids` copies existing documents
+  onto the new idea (the originals stay; a copied `summary` becomes a `note`).
 - `search({ type, query, limit? })`: `type` is `idea` or `reference`. Every word in `query` must match the
   title, note/direction, URL, slug or a label (reference labels). Newest first. Read-only.
 - `get_task({ role? })`: meant to be called by a cron job. `role` (`researcher` or `writer`) is optional and
