@@ -1,6 +1,6 @@
 # Design
 
-Implemented: `src/db.ts` (schema, status changes), `src/workflow.ts` (queue), `src/tools/` (ten tools).
+Implemented: `src/db.ts` (schema, status changes), `src/workflow.ts` (queue), `src/tools/` (eleven tools).
 
 ## Concepts
 
@@ -27,11 +27,11 @@ the same SQLite file. The tools only allow the status changes an agent may make.
 | Phase    | Agent tools (MCP)                                | Human step (UI)                             |
 | -------- | ------------------------------------------------ | ------------------------------------------- |
 | Scout    | `log_new_reference`                              | review references (mark reviewed), label, dismiss, create idea from them |
-| Research | `get_task`, `add_research_document`, `link_reference`, `research_complete` | review research, approve angle **and slug** (editable) or send back |
+| Research | `get_task`, `add_research_document`, `update_document`, `link_reference`, `research_complete` | review research, approve angle **and slug** (editable) or send back |
 | Writing  | `get_task`, `writing_complete`                   | review PR, give feedback, approve           |
 | Any      | `create_idea`, `search`, `get_document`, `resolve_feedback` |                                             |
 
-Ten tools in total. The team works on **one task at a time** by default.
+Eleven tools in total. The team works on **one task at a time** by default.
 
 - `log_new_reference`: files a reference (title, url, note, labels). If the URL already exists it
   returns "we already have this" with the existing id instead of an error or a duplicate.
@@ -47,7 +47,7 @@ Ten tools in total. The team works on **one task at a time** by default.
      with `fresh: true`. Order: `rework`, then `writing_todo`, then `research_todo`; oldest first.
   3. Else return `null`.
   The task's `status` tells the cron which agent to run. The result includes the idea (with the `proposed_angles` and `slug` from the last research, and the approved `angle`), its references,
-  documents and open feedback for that stage. A task in progress longer than `TASK_LEASE_MINUTES`
+  the document list and open feedback for that stage. A task in progress longer than `TASK_LEASE_MINUTES`
   is considered abandoned and goes back to its waiting status, so a crashed agent never blocks the team.
   The cron should only start an agent when `fresh` is true, otherwise it would double-start one.
   Tip: with one team slot, a research-only cron can keep the slot busy while approved ideas wait to be
@@ -56,9 +56,13 @@ Ten tools in total. The team works on **one task at a time** by default.
 - `link_reference({ reference_ids?, new_references? })`: the researcher links existing references (by id) and/or
   newly found sources to the idea it is working on. New sources are logged first (matched to an existing
   reference if the URL is known) and start **unreviewed**. Linking twice is harmless.
-- `get_document({ id })`: reads the full text of one document. `get_task` lists the idea's documents with their
-  text but cuts each at 20,000 characters (`truncated: true`, `chars` gives the real size), so use this to read
-  the rest, e.g. your own earlier research when an idea was sent back. Read-only.
+- `get_document({ id })`: reads the full text of one document. `get_task` lists the idea's documents as
+  **metadata only** (`id`, `title`, `kind`, `url`, `mime_type`, `chars`, `created_at`, `updated_at`), never their text, so
+  the result stays small. The agent loads only what it needs: its own earlier notes when an idea was sent back, or the
+  research summary and sources when writing. Read-only.
+- `update_document({ id, content?, title? })`: the researcher replaces the text and/or title of a document on the idea
+  it is working on (read it first with `get_document`). The research summary is excluded: it changes only through
+  `research_complete`. Sets `updated_at`.
 - `add_research_document`: attaches a document to the current idea.
 - `research_complete`: summary, proposed angles and a **slug** (lowercase, hyphens, e.g. `how-to-pick-a-vector-db`).
   Rejected if another idea already uses the slug. Moves the idea to `research_review`. A new submission
@@ -93,7 +97,7 @@ Things to know:
 Every reference has a **reviewed** flag (`reviewed_at`, empty until a human sets it in the UI). Agents can't set it;
 `get_task` and `search` show it as `reviewed: true/false`, so you can go through unreviewed references yourself,
 including ones the researcher added, before an idea moves forward. It is a signal, not a lock: nothing is blocked
-automatically. The schema version is 2; older databases are upgraded on first use.
+automatically. The schema version is 3; older databases are upgraded on first use.
 
 ## What the UI writes
 
@@ -147,7 +151,7 @@ CREATE TABLE document (
   id INTEGER PRIMARY KEY, idea_id INTEGER NOT NULL REFERENCES idea(id) ON DELETE CASCADE,
   kind TEXT NOT NULL CHECK (kind IN ('source','note','data','summary')),
   title TEXT NOT NULL, url TEXT, mime_type TEXT NOT NULL DEFAULT 'text/markdown',
-  content TEXT, blob BLOB, created_by TEXT NOT NULL, created_at TEXT NOT NULL
+  content TEXT, blob BLOB, created_by TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT
 );
 CREATE TABLE feedback (
   id INTEGER PRIMARY KEY, idea_id INTEGER NOT NULL REFERENCES idea(id) ON DELETE CASCADE,

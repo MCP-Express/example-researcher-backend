@@ -61,7 +61,7 @@ CREATE TABLE IF NOT EXISTS document (
   id INTEGER PRIMARY KEY, idea_id INTEGER NOT NULL REFERENCES idea(id) ON DELETE CASCADE,
   kind TEXT NOT NULL CHECK (kind IN ('source','note','data','summary')),
   title TEXT NOT NULL, url TEXT, mime_type TEXT NOT NULL DEFAULT 'text/markdown',
-  content TEXT, blob BLOB, created_by TEXT NOT NULL, created_at TEXT NOT NULL
+  content TEXT, blob BLOB, created_by TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT
 );
 CREATE TABLE IF NOT EXISTS feedback (
   id INTEGER PRIMARY KEY, idea_id INTEGER NOT NULL REFERENCES idea(id) ON DELETE CASCADE,
@@ -95,8 +95,11 @@ export function db(): DatabaseSync {
     d.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
     const version = (d.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
     if (version < 1) d.exec(SCHEMA);
-    else if (version < 2) d.exec("ALTER TABLE reference ADD COLUMN reviewed_at TEXT");
-    if (version < 2) d.exec("PRAGMA user_version = 2");
+    else {
+      if (version < 2) d.exec("ALTER TABLE reference ADD COLUMN reviewed_at TEXT");
+      if (version < 3) d.exec("ALTER TABLE document ADD COLUMN updated_at TEXT");
+    }
+    if (version < 3) d.exec("PRAGMA user_version = 3");
     return (conn = d);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
