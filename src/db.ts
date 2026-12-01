@@ -89,11 +89,7 @@ export function db(): DatabaseSync {
   if (conn) return conn;
   const path = dbPath();
   try {
-    try {
-      mkdirSync(dirname(path), { recursive: true });
-    } catch {
-      // Can't create the folder: opening the file below fails with the real reason.
-    }
+    mkdirSync(dirname(path), { recursive: true });
     const d = new DatabaseSync(path);
     d.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
     const version = (d.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
