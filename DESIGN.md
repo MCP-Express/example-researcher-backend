@@ -18,8 +18,14 @@ References are cheap and noisy; ideas are a human decision to invest effort.
 ```
 Reference ──(human, in UI)──► Idea
 Idea:  research_todo → researching → research_review → writing_todo → writing → pr_review → done
-                                         ▲ changes          rework ◄──┘ (feedback)
+           ▲                              │                  ▲                      │
+           └──── human: send back ────────┘                  └─ human: send back ───┘
+                 (feedback, stage research)                      (feedback, stage pr)
 ```
+
+At `research_review` the human approves (→ `writing_todo`) or sends it back (→ `research_todo`). At `pr_review`
+the human approves (→ `done`) or sends it back (→ `writing_todo`). An idea can also be `cancelled` from any
+non-final status.
 
 MCP tools are for **agents only**. Humans do their steps in the UI (not built here yet), which writes to
 the same SQLite file. The tools only allow the status changes an agent may make.
@@ -47,14 +53,14 @@ Ten tools in total. The team works on **one task at a time** by default.
   1. If a task is **in progress** (`researching` / `writing`), return it with `fresh: false` and how
      long it has been running. (If a role is given and the busy task is the other phase, return `null`.)
   2. Else, if fewer than `MAX_ACTIVE_TASKS` are in progress (it is exactly 1 by default), **start** the next waiting one and return it
-     with `fresh: true`. Order: `rework`, then `writing_todo`, then `research_todo`; oldest first.
+     with `fresh: true`. Order: `writing_todo`, then `research_todo`; within `writing_todo`, ideas that already have a PR (sent back for changes) come first, then oldest first.
   3. Else return `null`.
   The task's `status` tells the cron which agent to run. The result includes the idea (with the `proposed_angles` and `slug` from the last research, and the approved `angle`), its references,
   the document list and open feedback for that stage. A task in progress longer than `TASK_LEASE_MINUTES`
   is considered abandoned and goes back to its waiting status, so a crashed agent never blocks the team.
   The cron should only start an agent when `fresh` is true, otherwise it would double-start one.
   Tip: with one team slot, a research-only cron can keep the slot busy while approved ideas wait to be
-  written. Use a single cron without `role` (it finishes `rework` and `writing_todo` first), or make sure the
+  written. Use a single cron without `role` (it finishes `writing_todo` first), or make sure the
   writer cron runs at least as often as the researcher cron.
 
 - `get_document({ id })`: reads the full text of one document. `get_task` lists the idea's documents as
@@ -77,7 +83,7 @@ Ten tools in total. The team works on **one task at a time** by default.
 One `feedback` table, one row per comment, tagged with the `stage` it belongs to (`research` or `pr`).
 
 1. **Human (UI)** adds comments with the matching `stage`, then sends the idea back: research stage →
-   `research_todo`, PR stage → `rework`. (Approving instead moves it forward.)
+   `research_todo`, PR stage → `writing_todo`. (Approving instead moves it forward.)
 2. **Agent** calls `get_task`. The result has an `open_feedback` list: unresolved comments for the phase it
    is working on (`research` comments for the researcher, `pr` comments for the writer), each with `id`,
    `body`, `author` and `created_at`. Comments from the other stage are never shown.
@@ -98,7 +104,7 @@ Things to know:
 Every reference has a **reviewed** flag (`reviewed_at`, empty until a human sets it in the UI). Agents can't set it;
 `get_task` and `search` show it as `reviewed: true/false`, so you can go through unreviewed references yourself,
 including ones the researcher added, before an idea moves forward. It is a signal, not a lock: nothing is blocked
-automatically. The schema version is 3; older databases are upgraded on first use.
+automatically. The schema version is 4; older databases are upgraded on first use (version 4 retires the `rework` status: such ideas become `writing_todo`, and a `writing_todo` idea with a `pr_url` is a rework).
 
 ## What the UI writes
 
@@ -112,7 +118,7 @@ The UI (a Page) writes to the same file. It does these, following the status cha
 | Create an idea             | `idea` (created_by `human`) + `idea_reference` rows; starts in `research_todo`              |
 | Send research back         | `feedback` (stage `research`) + status `research_todo`                                      |
 | Approve angle and slug     | `idea.angle`, `idea.slug` (editable), status `writing_todo`                                 |
-| Request PR changes         | `feedback` (stage `pr`) + status `rework`, `revision + 1`                                   |
+| Request PR changes         | `feedback` (stage `pr`) + status `writing_todo`, `revision + 1`                             |
 | Approve the PR             | status `done`                                                                               |
 | Cancel an idea             | status `cancelled`                                                                          |
 
@@ -135,7 +141,7 @@ CREATE TABLE idea (
   id INTEGER PRIMARY KEY, title TEXT NOT NULL, direction TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'research_todo' CHECK (status IN
     ('research_todo','researching','research_review','writing_todo',
-     'writing','pr_review','rework','done','cancelled')),
+     'writing','pr_review','done','cancelled')),
   proposed_angles TEXT,  -- JSON array, from the researcher
   angle TEXT,            -- approved by a human
   slug TEXT UNIQUE,      -- proposed by the researcher, approved by a human
@@ -165,7 +171,7 @@ CREATE TABLE event (                   -- append-only history
 );
 ```
 
-Storage: built-in `node:sqlite`, file at `/app/data/content-writer/content.sqlite` (the persistent folder on MCP Express;
+Storage: built-in `node:sqlite`, file at `/data/content-writer/content.sqlite` (the persistent folder on MCP Express;
 override with `DB_PATH`; if the file can't be opened, tool calls fail with a message naming the path while the server stays up).
 
 ## Configuration (env, all optional)
@@ -174,11 +180,11 @@ override with `DB_PATH`; if the file can't be opened, tool calls fail with a mes
 | ------------------- | ------- | ---------------------------------------------------- |
 | `MAX_ACTIVE_TASKS`  | `1`     | Tasks in progress at once, for the whole team.        |
 | `TASK_LEASE_MINUTES`| `120`   | After this, an unfinished in-progress task is released. |
-| `DB_PATH`           | `/app/data/content-writer/content.sqlite` | Database file.          |
+| `DB_PATH`           | `/data/content-writer/content.sqlite` | Database file.          |
 
 ## Decided
 
-- The SQLite file lives in `/app/data/content-writer/` and persists; Node 22.5+ is available.
+- The SQLite file lives in `/data/content-writer/` and persists; Node 22.5+ is available.
 - The UI is an MCP Express Page that opens the same SQLite file directly.
 - One content repo; the writer agent already knows how to write into it and only needs the approved slug.
 

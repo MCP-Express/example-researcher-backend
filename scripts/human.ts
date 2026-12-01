@@ -47,7 +47,7 @@ const commands: Record<string, () => unknown> = {
   "request-pr-changes": () =>
     tx(() => {
       run("INSERT INTO feedback (idea_id, stage, body, author, created_at) VALUES (?, 'pr', ?, 'human', ?)", a.id, a.comment, now());
-      transition(a.id, "rework", "human", { revision: (one("SELECT revision FROM idea WHERE id = ?", a.id)!.revision as number) + 1 });
+      transition(a.id, "writing_todo", "human", { revision: (one("SELECT revision FROM idea WHERE id = ?", a.id)!.revision as number) + 1 });
       return "changes requested";
     }),
   "approve-pr": () => tx(() => (transition(a.id, "done", "human"), "done")),

@@ -1,90 +1,161 @@
-import { useEffect, useRef, useState } from 'react'
-import { useQuery } from '@mcpexpress/page'
+import { Fragment, useEffect, useRef, useState } from 'react'
+import { query, useQuery } from '@mcpexpress/page'
 
 // The connector this page queries, by its name on the Connectors page.
 const DB = 'content_tasks_db_local'
 const REFRESH_MS = 60_000
+const PAGE_SIZE = 100
 const NO_PARAMS: unknown[] = []
-
-// Optional: list your statuses here in pipeline order to pin the order exactly.
-// Statuses not listed are placed by a guess from their names (research → draft → review → PR → published).
-const STATUS_ORDER: string[] = []
 
 // ---------------------------------------------------------------------------
 // SQL
 
 // lease_expires_at may be ISO text, 'YYYY-MM-DD HH:MM:SS' or Unix seconds.
-const LEASE_JD = `
+const LEASE_JD = `(
   case when typeof(lease_expires_at) in ('integer', 'real')
        then julianday(lease_expires_at, 'unixepoch')
-       else julianday(lease_expires_at) end`
+       else julianday(lease_expires_at) end)`
 
-const BY_STATUS_SQL = `
-  select status,
-         count(*) as ideas,
-         coalesce(sum(claimed_by is not null
-                      and (lease_expires_at is null or ${LEASE_JD} >= julianday('now'))), 0) as claimed,
-         coalesce(sum(claimed_by is not null
-                      and lease_expires_at is not null
-                      and ${LEASE_JD} < julianday('now')), 0) as expired,
+const ACTIVE = `(claimed_by is not null and (lease_expires_at is null or ${LEASE_JD} >= julianday('now')))`
+const EXPIRED = `(claimed_by is not null and lease_expires_at is not null and ${LEASE_JD} < julianday('now'))`
+
+// The agent has handed these over (research_complete / writing_complete); a human has to act.
+const REVIEW_STATUSES = ['research_review', 'pr_review']
+const REVIEW_SQL = `(${REVIEW_STATUSES.map(s => `'${s}'`).join(', ')})`
+const REVIEW_LABEL: Record<string, string> = {
+  research_review: 'Approve angle and slug',
+  pr_review: 'Review the PR',
+}
+
+const STATS_SQL = `
+  select coalesce(sum(status not in ('done', 'cancelled')), 0) as ideas,
+         coalesce(sum(status in ${REVIEW_SQL}), 0) as review,
+         coalesce(sum(${ACTIVE}), 0) as claimed,
+         coalesce(sum(${EXPIRED}), 0) as expired,
          max(updated_at) as last_updated
+    from idea`
+
+// Pipeline rank, earliest stage = lowest. The furthest-along ideas are listed first.
+// 'done' is left out of this view. Unknown statuses rank 0 (last).
+const RANK = `
+  case status
+    when 'research_todo' then 1
+    when 'researching' then 2
+    when 'research_review' then 3
+    when 'writing_todo' then 4
+    when 'writing' then 5
+    when 'pr_review' then 6
+    else 0 end`
+
+// Furthest stage first; within a stage, oldest idea first.
+const LIST_SQL = `
+  select id, title, direction, status, angle, proposed_angles, slug, pr_url, revision,
+         claimed_by, started_at, lease_expires_at, created_by, created_at, updated_at,
+         ${ACTIVE} as is_active,
+         ${EXPIRED} as is_expired
     from idea
-   group by status`
+   where status not in ('done', 'cancelled')
+   order by ${RANK} desc, created_at asc, id asc
+   limit ?1`
+
+const NOW_SQL = `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
+const FEEDBACK_SQL = `
+  select id, stage, body, author, resolved_at, reply, created_at
+    from feedback where idea_id = ?1 order by id desc`
+const DOCS_SQL = `
+  select id, kind, title, url, content
+    from document where idea_id = ?1 order by id`
 
 // ---------------------------------------------------------------------------
-// Status order
+// Writes (the page writes to the same file as the agents; statuses follow src/db.ts TRANSITIONS)
+//   research_review → writing_todo   approve angle + slug
+//   research_review → research_todo  send back (feedback stage 'research')
+//   pr_review       → done           approve PR
+//   pr_review       → writing_todo   request changes (feedback stage 'pr', revision + 1)
 
-const PHASE: Record<string, number> = {
-  todo: 0, queued: 0, pending: 0, waiting: 0, open: 0,
-  doing: 1, in: 1, progress: 1, active: 1, wip: 1, running: 1,
-  done: 2, complete: 2, completed: 2, finished: 2,
+const SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/
+
+async function assertStatus(id: number, expected: string) {
+  const r = await query(DB, 'select status from idea where id = ?1', [id])
+  const actual = r.rows[0]?.status
+  if (actual !== expected) {
+    throw new Error(`This idea is now “${actual ?? 'missing'}”, not “${expected}”. Nothing was changed.`)
+  }
 }
 
-// Pipeline stages, earliest first. A status lands in the first stage one of its words matches.
-const STAGES: string[][] = [
-  ['idea', 'new', 'backlog', 'proposed', 'inbox'],
-  ['research'],
-  ['angle', 'pitch'],
-  ['outline', 'plan', 'brief'],
-  ['draft', 'writ'],
-  ['review', 'feedback'],
-  ['revis', 'edit', 'rework', 'changes'],
-  ['approv', 'ready', 'accepted'],
-  ['pr', 'pull', 'merge'],
-  ['publish', 'merged', 'live', 'shipped', 'released', 'done', 'complete', 'completed'],
-  ['reject', 'archiv', 'cancel', 'drop', 'abandon', 'discard', 'blocked'],
-]
-const UNKNOWN_STAGE = STAGES.length - 1.5 // after "published", before "rejected"
-
-function statusRank(status: string): [number, number, number, string] {
-  const pinned = STATUS_ORDER.indexOf(status)
-  if (pinned >= 0) return [0, pinned, 0, status]
-  const tokens = status.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
-  const core = tokens.filter(t => !(t in PHASE))
-  const words = core.length ? core : tokens
-  let stage = UNKNOWN_STAGE
-  for (let i = 0; i < STAGES.length && stage === UNKNOWN_STAGE; i++) {
-    if (words.some(t => STAGES[i].some(k => t === k || (k.length >= 4 && t.startsWith(k))))) stage = i
-  }
-  const phases = tokens.filter(t => t in PHASE).map(t => PHASE[t])
-  const phase = phases.length ? Math.max(...phases) : 1
-  return [1, stage, phase, status]
+function logChange(id: number, from: string, to: string) {
+  return query(
+    DB,
+    `insert into event (entity, entity_id, type, actor, data, created_at)
+     values ('idea', ?1, 'idea.status_changed', 'human', ?2, ${NOW_SQL})`,
+    [id, JSON.stringify({ from, to })],
+  )
 }
 
-function compareStatus(a: string, b: string) {
-  const ra = statusRank(a)
-  const rb = statusRank(b)
-  for (let i = 0; i < 3; i++) {
-    if (ra[i] !== rb[i]) return (ra[i] as number) - (rb[i] as number)
-  }
-  return ra[3].localeCompare(rb[3])
+async function approveResearch(id: number, angle: string, slug: string) {
+  await assertStatus(id, 'research_review')
+  const taken = await query(DB, 'select id from idea where slug = ?1 and id <> ?2', [slug, id])
+  if (taken.rows.length > 0) throw new Error(`The slug “${slug}” is already used by idea #${taken.rows[0].id}.`)
+  await query(
+    DB,
+    `update idea set angle = ?1, slug = ?2, status = 'writing_todo', updated_at = ${NOW_SQL}
+      where id = ?3 and status = 'research_review'`,
+    [angle, slug, id],
+  )
+  await logChange(id, 'research_review', 'writing_todo')
+}
+
+async function sendBackResearch(id: number, comment: string) {
+  await assertStatus(id, 'research_review')
+  await query(
+    DB,
+    `insert into feedback (idea_id, stage, body, author, created_at) values (?1, 'research', ?2, 'human', ${NOW_SQL})`,
+    [id, comment],
+  )
+  await query(
+    DB,
+    `update idea set status = 'research_todo', updated_at = ${NOW_SQL} where id = ?1 and status = 'research_review'`,
+    [id],
+  )
+  await logChange(id, 'research_review', 'research_todo')
+}
+
+async function approvePr(id: number) {
+  await assertStatus(id, 'pr_review')
+  await query(DB, `update idea set status = 'done', updated_at = ${NOW_SQL} where id = ?1 and status = 'pr_review'`, [id])
+  await logChange(id, 'pr_review', 'done')
+}
+
+async function requestPrChanges(id: number, comment: string) {
+  await assertStatus(id, 'pr_review')
+  await query(
+    DB,
+    `insert into feedback (idea_id, stage, body, author, created_at) values (?1, 'pr', ?2, 'human', ${NOW_SQL})`,
+    [id, comment],
+  )
+  await query(
+    DB,
+    `update idea set status = 'writing_todo', revision = revision + 1, updated_at = ${NOW_SQL}
+      where id = ?1 and status = 'pr_review'`,
+    [id],
+  )
+  await logChange(id, 'pr_review', 'writing_todo')
 }
 
 // ---------------------------------------------------------------------------
 // Helpers
 
+function parseAngles(raw: string | null): string[] {
+  if (!raw) return []
+  try {
+    const v = JSON.parse(raw)
+    return Array.isArray(v) ? v.map(String) : []
+  } catch {
+    return [raw]
+  }
+}
+
 const nf = new Intl.NumberFormat()
-const pf = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 0 })
 const dtf = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 const tf = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' })
 const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' })
@@ -120,6 +191,11 @@ function humanize(status: string) {
   return s.charAt(0).toUpperCase() + s.slice(1)
 }
 
+function fmt(value: unknown) {
+  const d = parseDate(value)
+  return d ? dtf.format(d) : '—'
+}
+
 // ---------------------------------------------------------------------------
 // Styles
 
@@ -133,77 +209,348 @@ const CSS = `
 .stats .label { font-size: .75rem; color: var(--mx-muted); }
 .stats .stat { line-height: 1.2; }
 .stats .warn { color: #b45309; }
-.status-table { table-layout: fixed; }
-.status-table th.n, .status-table td.n { text-align: right; font-variant-numeric: tabular-nums; }
-.status-table th.c-status { width: 34%; }
-.status-table th.c-ideas { width: 72px; }
-.status-table th.c-claimed { width: 84px; }
-.status-table th.c-expired { width: 84px; }
-.status-table th.c-updated { width: 130px; }
-.status-table td.c-status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.status-table code { font-size: .75rem; color: var(--mx-muted); }
-.bar { display: flex; align-items: center; gap: 8px; }
-.bar .track { flex: 1; height: 8px; background: var(--mx-subtle); border-radius: 2px; overflow: hidden; }
-.bar .fill { height: 100%; background: var(--mx-accent); }
-.bar .pct { width: 40px; text-align: right; font-size: .75rem; color: var(--mx-muted); font-variant-numeric: tabular-nums; }
-.status-table td.warn { color: #b45309; font-weight: 600; }
-.status-table tfoot td { font-weight: 600; border-bottom: 0; }
-.is-refreshing tbody { opacity: .6; }
+.idea-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--mx-border); border-radius: var(--mx-radius); overflow: hidden; }
+.idea-list.is-refreshing { opacity: .6; }
+.idea-list > li { border-bottom: 1px solid var(--mx-border); }
+.idea-list > li:last-child { border-bottom: 0; }
+.idea-list > li.review { box-shadow: inset 3px 0 0 var(--mx-accent); background: var(--mx-subtle); }
+.tag.review { background: var(--mx-accent); border-color: var(--mx-accent); color: var(--mx-accent-fg); font-weight: 600; }
+.idea-row {
+  display: grid; grid-template-columns: 16px minmax(0, 1fr) auto auto; align-items: center; gap: 12px;
+  width: 100%; text-align: left; background: transparent; color: var(--mx-fg);
+  border: 0; border-radius: 0; padding: 8px 12px; font-weight: 400;
+}
+.idea-row:hover { background: var(--mx-subtle); }
+.idea-row .chev { color: var(--mx-muted); font-size: .75rem; transition: transform .1s; }
+.idea-row[aria-expanded='true'] .chev { transform: rotate(90deg); }
+.idea-main { min-width: 0; }
+.idea-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.idea-sub { color: var(--mx-muted); font-size: .8125rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tag { font-size: .75rem; border: 1px solid var(--mx-border); border-radius: 4px; padding: 1px 6px; white-space: nowrap; color: var(--mx-muted); }
+.tag.live { color: var(--mx-fg); border-color: var(--mx-accent); }
+.tag.warn { color: #b45309; border-color: #b45309; }
+.idea-when { font-size: .8125rem; color: var(--mx-muted); white-space: nowrap; min-width: 84px; text-align: right; }
+.idea-detail { padding: 4px 12px 16px 40px; background: var(--mx-subtle); }
+.idea-detail dl { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 6px 12px; margin: 12px 0 0; }
+.idea-detail dt { color: var(--mx-muted); font-size: .8125rem; }
+.idea-detail dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.more { display: flex; align-items: center; gap: 12px; }
+.idea-detail h3 { font-size: .8125rem; text-transform: uppercase; letter-spacing: .04em; color: var(--mx-muted); margin: 16px 0 6px; }
+.doc-box { max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--mx-bg); border: 1px solid var(--mx-border); border-radius: var(--mx-radius); padding: 8px 12px; }
+.fb { border-left: 2px solid var(--mx-border); padding: 2px 0 2px 10px; margin-bottom: 8px; }
+.fb .meta { font-size: .75rem; color: var(--mx-muted); }
+.fb .body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.review-panel { margin-top: 16px; padding-top: 4px; border-top: 1px solid var(--mx-border); display: flex; flex-direction: column; gap: 12px; max-width: 560px; }
+.review-panel .section { display: flex; flex-direction: column; gap: 8px; }
+.review-panel .section + .section { padding-top: 12px; border-top: 1px dashed var(--mx-border); }
+.review-panel h3 { margin: 12px 0 0; }
+.opt { flex-direction: row; align-items: flex-start; gap: 8px; font-weight: 400; }
+.opt input { margin-top: 3px; }
+.hint { font-size: .8125rem; color: var(--mx-muted); }
+.flash { font-size: .8125rem; margin: 12px 0 0; }
+.flash.ok { color: #15803d; }
 @media (max-width: 640px) {
-  .status-table .c-updated, .status-table .c-share { display: none; }
-  .status-table th.c-status { width: auto; }
+  .idea-row { grid-template-columns: 16px minmax(0, 1fr) auto; }
+  .idea-row .idea-when { display: none; }
+  .idea-detail { padding-left: 16px; }
+  .idea-detail dl { grid-template-columns: 1fr; gap: 0; }
+  .idea-detail dd { margin-bottom: 8px; }
 }
 `
 
 // ---------------------------------------------------------------------------
 // Page
 
-type StatusRow = {
+type Idea = {
+  id: number
+  title: string
+  direction: string
   status: string
-  ideas: number
-  claimed: number
-  expired: number
-  last_updated: string | null
+  angle: string | null
+  proposed_angles: string | null
+  slug: string | null
+  pr_url: string | null
+  revision: number
+  claimed_by: string | null
+  started_at: string | null
+  lease_expires_at: string | null
+  created_by: string
+  created_at: string
+  updated_at: string
+  is_active: number
+  is_expired: number
+}
+
+function ReviewPanel({ idea, onChanged }: { idea: Idea; onChanged: (msg: string) => void }) {
+  const angles = parseAngles(idea.proposed_angles)
+  const initialPick = idea.angle && angles.includes(idea.angle) ? String(angles.indexOf(idea.angle)) : idea.angle ? 'other' : ''
+  const [pick, setPick] = useState(initialPick)
+  const [custom, setCustom] = useState(initialPick === 'other' ? idea.angle ?? '' : '')
+  const [slug, setSlug] = useState(idea.slug ?? '')
+  const [comment, setComment] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+
+  const research = idea.status === 'research_review'
+  const angle = pick === 'other' ? custom.trim() : pick !== '' ? angles[Number(pick)] ?? '' : ''
+  const slugOk = SLUG_RE.test(slug) && slug.length <= 100
+  const commentOk = comment.trim().length > 0
+
+  async function act(fn: () => Promise<void>, done: string) {
+    setBusy(true)
+    setErr(null)
+    try {
+      await fn()
+      setBusy(false)
+      onChanged(done)
+    } catch (e: any) {
+      setErr(e?.message ?? String(e))
+      setBusy(false)
+      onChanged('')
+    }
+  }
+
+  return (
+    <div className='review-panel'>
+      {research ? (
+        <div className='section'>
+          <h3>Approve the research</h3>
+          <fieldset style={{ border: 0, padding: 0, margin: 0 }} disabled={busy}>
+            <legend style={{ fontWeight: 500, marginBottom: 6 }}>Angle for the article</legend>
+            <div className='stack' style={{ gap: 6 }}>
+              {angles.map((a, i) => (
+                <label key={i} className='opt'>
+                  <input type='radio' name={`angle-${idea.id}`} checked={pick === String(i)} onChange={() => setPick(String(i))} />
+                  <span>{a}</span>
+                </label>
+              ))}
+              <label className='opt'>
+                <input type='radio' name={`angle-${idea.id}`} checked={pick === 'other'} onChange={() => setPick('other')} />
+                <span>Write my own</span>
+              </label>
+              {pick === 'other' ? (
+                <input
+                  type='text'
+                  aria-label='Your own angle'
+                  value={custom}
+                  onChange={e => setCustom((e.target as HTMLInputElement).value)}
+                  placeholder='Describe the angle'
+                />
+              ) : null}
+            </div>
+          </fieldset>
+          <label>
+            Slug
+            <input
+              type='text'
+              value={slug}
+              disabled={busy}
+              onChange={e => setSlug((e.target as HTMLInputElement).value.trim())}
+              aria-invalid={slug !== '' && !slugOk}
+              spellCheck={false}
+              style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' }}
+            />
+            <span className={slug !== '' && !slugOk ? 'hint mx-error' : 'hint'}>
+              Lowercase words joined by hyphens, e.g. cut-ci-build-times. It must be unique.
+            </span>
+          </label>
+          <div className='row'>
+            <button
+              type='button'
+              disabled={busy || !angle || !slugOk}
+              onClick={() => act(() => approveResearch(idea.id, angle, slug), 'Research approved. It is now waiting to be written.')}
+            >
+              {busy ? 'Saving…' : 'Approve research'}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className='section'>
+          <h3>Approve the PR</h3>
+          <div className='row'>
+            <button
+              type='button'
+              disabled={busy}
+              onClick={() => {
+                if (!confirm(`Approve the PR for “${idea.title}” and mark the idea as done?`)) return
+                act(() => approvePr(idea.id), 'PR approved. The idea is done.')
+              }}
+            >
+              {busy ? 'Saving…' : 'Approve PR'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className='section'>
+        <h3>{research ? 'Or send it back to research' : 'Or request changes'}</h3>
+        <label>
+          {research ? 'Feedback for the researcher' : 'Feedback for the writer'}
+          <textarea
+            value={comment}
+            disabled={busy}
+            onChange={e => setComment((e.target as HTMLTextAreaElement).value)}
+            placeholder={research ? 'What should the research cover or fix?' : 'What should change in the PR?'}
+          />
+        </label>
+        <div className='row'>
+          <button
+            type='button'
+            className='secondary'
+            disabled={busy || !commentOk}
+            onClick={() =>
+              act(
+                () => (research ? sendBackResearch(idea.id, comment.trim()) : requestPrChanges(idea.id, comment.trim())),
+                research ? 'Sent back to research with your feedback.' : 'Sent back to the writer with your feedback.',
+              )
+            }
+          >
+            {busy ? 'Saving…' : research ? 'Send back with feedback' : 'Request changes'}
+          </button>
+        </div>
+      </div>
+
+      {err ? <p className='mx-error' role='alert'>{err}</p> : null}
+    </div>
+  )
+}
+
+function Detail({
+  idea,
+  flash,
+  onChanged,
+}: {
+  idea: Idea
+  flash: string | null
+  onChanged: (msg: string) => void
+}) {
+  const fb = useQuery(DB, FEEDBACK_SQL, [idea.id])
+  const docs = useQuery(DB, DOCS_SQL, [idea.id])
+  const feedback: any[] = fb.rows ?? []
+  const documents: any[] = docs.rows ?? []
+  const summary = documents.find(d => d.kind === 'summary')
+  const others = documents.filter(d => d.kind !== 'summary')
+
+  const items: [string, string | null][] = [
+    ['Direction', idea.direction],
+    ['Angle', idea.angle],
+    ['Proposed angles', parseAngles(idea.proposed_angles).map(a => `• ${a}`).join('\n') || null],
+    ['Slug', idea.slug],
+    ['Pull request', idea.pr_url],
+    ['Revision', String(idea.revision ?? 0)],
+    ['Claimed by', idea.claimed_by],
+    ['Claim started', idea.claimed_by ? fmt(idea.started_at) : null],
+    ['Lease expires', idea.claimed_by ? fmt(idea.lease_expires_at) : null],
+    ['Created', `${fmt(idea.created_at)} by ${idea.created_by}`],
+    ['Updated', fmt(idea.updated_at)],
+  ]
+
+  const changed = (msg: string) => {
+    fb.refetch()
+    docs.refetch()
+    onChanged(msg)
+  }
+
+  return (
+    <div className='idea-detail'>
+      {flash ? <p className='flash ok' role='status'>{flash}</p> : null}
+
+      <dl>
+        {items
+          .filter(([, v]) => v != null && v !== '')
+          .map(([k, v]) => (
+            <Fragment key={k}>
+              <dt>{k}</dt>
+              <dd>{v}</dd>
+            </Fragment>
+          ))}
+      </dl>
+
+      {summary?.content ? (
+        <>
+          <h3>Research summary</h3>
+          <div className='doc-box'>{summary.content}</div>
+        </>
+      ) : null}
+
+      {others.length > 0 ? (
+        <>
+          <h3>Documents</h3>
+          <ul style={{ margin: 0, paddingLeft: 18 }}>
+            {others.map(d => (
+              <li key={d.id}>
+                {d.title} <span className='muted'>· {d.kind}{d.url ? ` · ${d.url}` : ''}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+
+      {feedback.length > 0 ? (
+        <>
+          <h3>Feedback</h3>
+          {feedback.map(f => (
+            <div key={f.id} className='fb'>
+              <div className='meta'>
+                {f.stage === 'pr' ? 'PR' : 'Research'} · {f.author} · {fmt(f.created_at)} ·{' '}
+                {f.resolved_at ? `resolved ${fmt(f.resolved_at)}` : 'open'}
+              </div>
+              <div className='body'>{f.body}</div>
+              {f.reply ? <div className='meta'>Reply: {f.reply}</div> : null}
+            </div>
+          ))}
+        </>
+      ) : null}
+
+      {REVIEW_STATUSES.includes(idea.status) ? <ReviewPanel idea={idea} onChanged={changed} /> : null}
+    </div>
+  )
 }
 
 export default function Page() {
-  const byStatus = useQuery(DB, BY_STATUS_SQL, NO_PARAMS)
+  const [limit, setLimit] = useState(PAGE_SIZE)
+  const [open, setOpen] = useState<number | null>(null)
+  const [flash, setFlash] = useState<{ id: number; text: string } | null>(null)
   const [checkedAt, setCheckedAt] = useState<Date | null>(null)
 
-  // Keep the last result visible while refreshing.
-  const last = useRef<any>(null)
-  if (byStatus.data) last.current = byStatus.data
-  const data = byStatus.data ?? last.current
+  const stats = useQuery(DB, STATS_SQL, NO_PARAMS)
+  const list = useQuery(DB, LIST_SQL, [limit])
+
+  // Keep the last results visible while refetching.
+  const lastStats = useRef<any>(null)
+  const lastList = useRef<any>(null)
+  if (stats.data) lastStats.current = stats.data
+  if (list.data) lastList.current = list.data
+  const statsData = stats.data ?? lastStats.current
+  const listData = list.data ?? lastList.current
 
   useEffect(() => {
-    if (byStatus.data) setCheckedAt(new Date())
-  }, [byStatus.data])
+    if (stats.data && list.data) setCheckedAt(new Date())
+  }, [stats.data, list.data])
 
   // Refresh every minute so the page can stay open.
   useEffect(() => {
-    const t = setInterval(() => byStatus.refetch(), REFRESH_MS)
+    const t = setInterval(() => {
+      stats.refetch()
+      list.refetch()
+    }, REFRESH_MS)
     return () => clearInterval(t)
-  }, [byStatus.refetch])
+  }, [stats.refetch, list.refetch])
 
-  const rows: StatusRow[] = (data?.rows ?? [])
-    .map((r: any) => ({
-      status: String(r.status ?? ''),
-      ideas: Number(r.ideas) || 0,
-      claimed: Number(r.claimed) || 0,
-      expired: Number(r.expired) || 0,
-      last_updated: r.last_updated ?? null,
-    }))
-    .sort((a: StatusRow, b: StatusRow) => compareStatus(a.status, b.status))
+  const s = statsData?.rows?.[0]
+  const total = Number(s?.ideas) || 0
+  const review = Number(s?.review) || 0
+  const claimed = Number(s?.claimed) || 0
+  const expired = Number(s?.expired) || 0
+  const lastUpdated = parseDate(s?.last_updated)
 
-  const total = rows.reduce((s, r) => s + r.ideas, 0)
-  const claimed = rows.reduce((s, r) => s + r.claimed, 0)
-  const expired = rows.reduce((s, r) => s + r.expired, 0)
-  const lastUpdated = rows
-    .map(r => parseDate(r.last_updated))
-    .filter((d): d is Date => d != null)
-    .sort((a, b) => b.getTime() - a.getTime())[0]
-
-  const refreshing = byStatus.loading && rows.length > 0
+  const ideas: Idea[] = listData?.rows ?? []
+  const loading = stats.loading || list.loading
+  const error = stats.error || list.error
+  const refetchAll = () => {
+    stats.refetch()
+    list.refetch()
+  }
 
   return (
     <div className='ideas stack'>
@@ -215,104 +562,115 @@ export default function Page() {
           {checkedAt ? `Checked at ${tf.format(checkedAt)} · refreshes every minute` : 'Loading…'}
         </span>
         <span className='spacer' />
-        <button type='button' className='secondary' disabled={byStatus.loading} onClick={() => byStatus.refetch()}>
-          {byStatus.loading && data ? 'Refreshing…' : 'Refresh'}
+        <button type='button' className='secondary' disabled={loading} onClick={refetchAll}>
+          {loading && statsData ? 'Refreshing…' : 'Refresh'}
         </button>
       </header>
 
-      {byStatus.error ? (
+      {error ? (
         <div className='mx-error row'>
-          <span>Couldn’t load ideas: {byStatus.error.message}</span>
-          <button type='button' className='secondary' onClick={() => byStatus.refetch()}>
+          <span>Couldn’t load ideas: {error.message}</span>
+          <button type='button' className='secondary' onClick={refetchAll}>
             Retry
           </button>
         </div>
       ) : null}
 
-      {data ? (
-        <>
-          <div className='stats'>
-            <div>
-              <div className='label'>Ideas</div>
-              <div className='stat'>{nf.format(total)}</div>
-            </div>
-            <div>
-              <div className='label'>Claimed now</div>
-              <div className='stat'>{nf.format(claimed)}</div>
-            </div>
-            <div>
-              <div className='label'>Expired claims</div>
-              <div className={expired > 0 ? 'stat warn' : 'stat'}>{nf.format(expired)}</div>
-            </div>
-            <div>
-              <div className='label'>Last change</div>
-              <div className='stat' style={{ fontSize: '1.125rem', paddingTop: 6 }} title={lastUpdated ? dtf.format(lastUpdated) : ''}>
-                {lastUpdated ? relative(lastUpdated) : '—'}
-              </div>
+      {statsData ? (
+        <div className='stats'>
+          <div>
+            <div className='label'>Open ideas (not done)</div>
+            <div className='stat'>{nf.format(total)}</div>
+          </div>
+          <div>
+            <div className='label'>Waiting for your review</div>
+            <div className='stat'>{nf.format(review)}</div>
+          </div>
+          <div>
+            <div className='label'>Claimed now</div>
+            <div className='stat'>{nf.format(claimed)}</div>
+          </div>
+          <div>
+            <div className='label'>Expired claims</div>
+            <div className={expired > 0 ? 'stat warn' : 'stat'}>{nf.format(expired)}</div>
+          </div>
+          <div>
+            <div className='label'>Last change</div>
+            <div className='stat' style={{ fontSize: '1.125rem', paddingTop: 6 }} title={lastUpdated ? dtf.format(lastUpdated) : ''}>
+              {lastUpdated ? relative(lastUpdated) : '—'}
             </div>
           </div>
+        </div>
+      ) : null}
 
-          <h2>By status</h2>
-          {rows.length === 0 ? (
-            <p className='muted'>No ideas yet.</p>
-          ) : (
-            <table className={refreshing ? 'status-table is-refreshing' : 'status-table'}>
-              <thead>
-                <tr>
-                  <th scope='col' className='c-status'>Status</th>
-                  <th scope='col' className='c-ideas n'>Ideas</th>
-                  <th scope='col' className='c-share'>Share</th>
-                  <th scope='col' className='c-claimed n'>Claimed</th>
-                  <th scope='col' className='c-expired n'>Expired</th>
-                  <th scope='col' className='c-updated'>Last change</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map(r => {
-                  const share = total ? r.ideas / total : 0
-                  const updated = parseDate(r.last_updated)
-                  return (
-                    <tr key={r.status}>
-                      <td className='c-status' title={r.status}>
-                        {humanize(r.status)} <code>{r.status}</code>
-                      </td>
-                      <td className='c-ideas n'>{nf.format(r.ideas)}</td>
-                      <td className='c-share'>
-                        <div className='bar' aria-hidden='true'>
-                          <div className='track'>
-                            <div className='fill' style={{ width: `${Math.max(share * 100, r.ideas ? 1 : 0)}%` }} />
-                          </div>
-                          <span className='pct'>{pf.format(share)}</span>
-                        </div>
-                      </td>
-                      <td className='c-claimed n'>{r.claimed ? nf.format(r.claimed) : '—'}</td>
-                      <td
-                        className={r.expired > 0 ? 'c-expired n warn' : 'c-expired n'}
-                        title={r.expired > 0 ? `${r.expired} claim(s) past their lease` : ''}
-                      >
-                        {r.expired ? nf.format(r.expired) : '—'}
-                      </td>
-                      <td className='c-updated' title={updated ? dtf.format(updated) : String(r.last_updated ?? '')}>
+      {listData ? (
+        ideas.length === 0 ? (
+          <p className='muted'>No open ideas.</p>
+        ) : (
+          <>
+            <ul className={list.loading ? 'idea-list is-refreshing' : 'idea-list'} aria-label='Ideas'>
+              {ideas.map(idea => {
+                const isOpen = open === idea.id
+                const updated = parseDate(idea.updated_at)
+                const active = !!idea.is_active
+                const expiredClaim = !!idea.is_expired
+                const needsReview = REVIEW_STATUSES.includes(idea.status)
+                return (
+                  <li key={idea.id} className={needsReview ? 'review' : undefined}>
+                    <button
+                      type='button'
+                      className='idea-row'
+                      aria-expanded={isOpen}
+                      aria-controls={`idea-${idea.id}`}
+                      onClick={() => setOpen(isOpen ? null : idea.id)}
+                    >
+                      <span className='chev' aria-hidden='true'>▶</span>
+                      <span className='idea-main'>
+                        <div className='idea-title' title={idea.title}>{idea.title}</div>
+                        <div className='idea-sub' title={idea.direction}>{idea.direction}</div>
+                      </span>
+                      <span className='row' style={{ gap: 6, flexWrap: 'nowrap' }}>
+                        {needsReview ? <span className='tag review'>Needs review · {REVIEW_LABEL[idea.status]}</span> : null}
+                        {active ? <span className='tag live'>In progress · {idea.claimed_by}</span> : null}
+                        {expiredClaim ? <span className='tag warn'>Lease expired · {idea.claimed_by}</span> : null}
+                        {idea.status === 'writing_todo' && idea.pr_url ? <span className='tag'>Rework</span> : null}
+                        {idea.pr_url ? <span className='tag'>PR</span> : null}
+                        <span className='tag'>{humanize(idea.status)}</span>
+                      </span>
+                      <span className='idea-when' title={updated ? dtf.format(updated) : ''}>
                         {updated ? relative(updated) : '—'}
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-              <tfoot>
-                <tr>
-                  <td className='c-status'>Total</td>
-                  <td className='c-ideas n'>{nf.format(total)}</td>
-                  <td className='c-share' />
-                  <td className='c-claimed n'>{nf.format(claimed)}</td>
-                  <td className='c-expired n'>{nf.format(expired)}</td>
-                  <td className='c-updated' />
-                </tr>
-              </tfoot>
-            </table>
-          )}
-        </>
-      ) : byStatus.loading ? (
+                      </span>
+                    </button>
+                    {isOpen ? (
+                      <div id={`idea-${idea.id}`}>
+                        <Detail
+                          idea={idea}
+                          flash={flash && flash.id === idea.id ? flash.text : null}
+                          onChanged={msg => {
+                            setFlash(msg ? { id: idea.id, text: msg } : null)
+                            refetchAll()
+                          }}
+                        />
+                      </div>
+                    ) : null}
+                  </li>
+                )
+              })}
+            </ul>
+
+            <div className='more muted'>
+              <span>
+                Showing {nf.format(ideas.length)} of {nf.format(total)}
+              </span>
+              {ideas.length < total ? (
+                <button type='button' className='secondary' disabled={list.loading} onClick={() => setLimit(limit + PAGE_SIZE)}>
+                  {list.loading ? 'Loading…' : 'Show more'}
+                </button>
+              ) : null}
+            </div>
+          </>
+        )
+      ) : loading ? (
         <p className='muted'>Loading ideas…</p>
       ) : null}
     </div>

@@ -72,7 +72,7 @@ npm run human -- show                        # stands in for the UI: create-idea
 npm run package                              # zip to upload in MCP Express
 ```
 
-The database file is `DB_PATH` (default `/app/data/content-writer/content.sqlite`; the folder is created if possible).
+The database file is `DB_PATH` (default `/data/content-writer/content.sqlite`; the folder is created if possible).
 If it can't be opened, tools fail with an error naming the path, and the server keeps running.
 Optional env: `MAX_ACTIVE_TASKS` (default 1), `TASK_LEASE_MINUTES` (default 120).
 

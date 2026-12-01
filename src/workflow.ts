@@ -6,7 +6,7 @@ export type Role = "researcher" | "writer";
 
 const PHASE = {
   researcher: { active: "researching", waiting: ["research_todo"], stage: "research" },
-  writer: { active: "writing", waiting: ["rework", "writing_todo"], stage: "pr" },
+  writer: { active: "writing", waiting: ["writing_todo"], stage: "pr" },
 } as const;
 
 const intFromEnv = (name: string, fallback: number) => {
@@ -19,12 +19,12 @@ export const leaseUntil = () => new Date(Date.now() + leaseMinutes() * 60_000).t
 
 /** Put abandoned in-progress ideas back in their waiting column. Call inside `tx`. */
 function releaseExpired() {
-  const expired = all<{ id: number; status: string; pr_url: string | null }>(
-    "SELECT id, status, pr_url FROM idea WHERE status IN ('researching','writing') AND lease_expires_at < ?",
+  const expired = all<{ id: number; status: string }>(
+    "SELECT id, status FROM idea WHERE status IN ('researching','writing') AND lease_expires_at < ?",
     now(),
   );
   for (const idea of expired) {
-    const back = idea.status === "researching" ? "research_todo" : idea.pr_url ? "rework" : "writing_todo";
+    const back = idea.status === "researching" ? "research_todo" : "writing_todo";
     transition(idea.id, back, "system", { claimed_by: null, started_at: null, lease_expires_at: null });
     logEvent("idea", idea.id, "idea.lease_expired", "system");
   }
@@ -93,9 +93,9 @@ export function getTask(role?: Role) {
       const busy = active.map((a) => `#${a.id} (${a.status})`).join(", ");
       return { task: null, reason: `The team is busy with ${busy}; nothing new is started.` };
     }
-    const statuses = role ? [...PHASE[role].waiting] : ["rework", "writing_todo", "research_todo"];
+    const statuses = role ? [...PHASE[role].waiting] : ["writing_todo", "research_todo"];
     for (const status of statuses) {
-      const next = one("SELECT * FROM idea WHERE status = ? ORDER BY id LIMIT 1", status);
+      const next = one("SELECT * FROM idea WHERE status = ? ORDER BY pr_url IS NULL, id LIMIT 1", status);
       if (!next) continue;
       const researching = status === "research_todo";
       transition(next.id, researching ? "researching" : "writing", researching ? "researcher" : "writer", {

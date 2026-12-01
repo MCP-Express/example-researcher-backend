@@ -11,7 +11,6 @@ export type Status =
   | "writing_todo"
   | "writing"
   | "pr_review"
-  | "rework"
   | "done"
   | "cancelled";
 
@@ -22,9 +21,8 @@ const TRANSITIONS: Record<Status, Status[]> = {
   researching: ["research_review", "research_todo", "cancelled"],
   research_review: ["writing_todo", "research_todo", "cancelled"],
   writing_todo: ["writing", "cancelled"],
-  writing: ["pr_review", "writing_todo", "rework", "cancelled"],
-  pr_review: ["done", "rework", "cancelled"],
-  rework: ["writing", "cancelled"],
+  writing: ["pr_review", "writing_todo", "cancelled"],
+  pr_review: ["done", "writing_todo", "cancelled"],
   done: [],
   cancelled: [],
 };
@@ -44,7 +42,7 @@ CREATE TABLE IF NOT EXISTS idea (
   id INTEGER PRIMARY KEY, title TEXT NOT NULL, direction TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'research_todo' CHECK (status IN
     ('research_todo','researching','research_review','writing_todo',
-     'writing','pr_review','rework','done','cancelled')),
+     'writing','pr_review','done','cancelled')),
   proposed_angles TEXT,
   angle TEXT,
   slug TEXT UNIQUE,
@@ -80,7 +78,7 @@ CREATE INDEX IF NOT EXISTS event_entity ON event (entity, entity_id);
 
 export type Row = Record<string, any>;
 
-export const dbPath = () => process.env.DB_PATH || "/app/data/content-writer/content.sqlite";
+export const dbPath = () => process.env.DB_PATH || "/data/content-writer/content.sqlite";
 export const now = () => new Date().toISOString();
 
 let conn: DatabaseSync | undefined;
@@ -99,13 +97,14 @@ export function db(): DatabaseSync {
       if (version < 2) d.exec("ALTER TABLE reference ADD COLUMN reviewed_at TEXT");
       if (version < 3) d.exec("ALTER TABLE document ADD COLUMN updated_at TEXT");
     }
-    if (version < 3) d.exec("PRAGMA user_version = 3");
+    // Version 4 retires the 'rework' status: a writing_todo idea that has a pr_url is a rework.
+    if (version < 4) d.exec("UPDATE idea SET status = 'writing_todo' WHERE status = 'rework'; PRAGMA user_version = 4");
     return (conn = d);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     throw new Error(
       `Cannot open the database at ${path}: ${reason}. ` +
-        "Set the DB_PATH environment variable to a writable file path (e.g. /app/data/content-writer/content.sqlite).",
+        "Set the DB_PATH environment variable to a writable file path (e.g. /data/content-writer/content.sqlite).",
     );
   }
 }
