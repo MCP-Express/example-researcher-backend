@@ -27,7 +27,7 @@ the same SQLite file. The tools only allow the status changes an agent may make.
 | Phase    | Agent tools (MCP)                                                | Human step (UI)                                   |
 | -------- | ---------------------------------------------------------------- | ------------------------------------------------- |
 | Scout    | `log_new_reference`, `list_references`                           | label, dismiss, create idea from references       |
-| Research | `start_research`, `add_research_document`, `research_complete`   | review research, approve angle or send back       |
+| Research | `start_research`, `add_research_document`, `resolve_feedback`, `research_complete` | review research, approve angle or send back       |
 | Writing  | `start_writing`, `resolve_feedback`, `writing_complete`          | review PR, give feedback, approve                 |
 | Any      | `get_board`, `get_idea`, `release_idea`                          |                                                   |
 
@@ -36,6 +36,20 @@ the same SQLite file. The tools only allow the status changes an agent may make.
 - `research_complete` takes a summary and proposed angles, then moves the idea to `research_review`.
 - `writing_complete` takes the PR link and moves the idea to `pr_review`.
 - Every status change goes through one checked function and is written to `event`.
+
+## Feedback
+
+One `feedback` table, one row per comment, tagged with the `stage` it belongs to (`research` or `pr`).
+
+1. **Human (UI)** adds comments, then sends the idea back: research stage → `research_todo`,
+   PR stage → `rework`. (Approving instead moves it forward.)
+2. **Agent** calls `start_research` / `start_writing`; the result includes that idea's **open** feedback
+   for its own stage only.
+3. Agent does the work, calls `resolve_feedback({ ids })` for each comment it addressed (optionally
+   with a short reply), then `research_complete` / `writing_complete`.
+4. Human sees resolved vs open comments in the UI and approves or sends it back again.
+
+Completing with open feedback left is rejected, so nothing gets silently skipped.
 
 ## Data (one SQLite file)
 
@@ -72,7 +86,7 @@ CREATE TABLE document (
 CREATE TABLE feedback (
   id INTEGER PRIMARY KEY, idea_id INTEGER NOT NULL REFERENCES idea(id) ON DELETE CASCADE,
   stage TEXT NOT NULL CHECK (stage IN ('research','pr')), body TEXT NOT NULL,
-  author TEXT NOT NULL, resolved_at TEXT, created_at TEXT NOT NULL
+  author TEXT NOT NULL, resolved_at TEXT, reply TEXT, created_at TEXT NOT NULL
 );
 CREATE TABLE event (                   -- append-only history
   id INTEGER PRIMARY KEY, entity TEXT NOT NULL, entity_id INTEGER NOT NULL,
@@ -80,10 +94,10 @@ CREATE TABLE event (                   -- append-only history
 );
 ```
 
-Storage: built-in `node:sqlite`, file at `/data/content.sqlite` (the persistent folder on MCP Express;
+Storage: built-in `node:sqlite`, file at `/data/content-writer/content.sqlite` (the persistent folder on MCP Express;
 override with `DB_PATH` locally). Skills for the scout, researcher and writer roles come after the tools.
 
 ## Open questions
 
 1. **Target repo:** one global repo, or set per idea?
-2. **UI access:** the UI must open the same file in `/data` (SQLite WAL handles two processes). Fine, or will it run elsewhere?
+2. **UI access:** the UI (MCP Express Pages) must read and write the same SQLite file. Can a Page open files in `/data`, or does it only reach the server through tools?

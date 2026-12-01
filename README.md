@@ -16,7 +16,7 @@ SQLite file.
 6. You give feedback; the writer reworks it until you approve.
 
 Agents use MCP tools named after each phase (`log_new_reference`, `research_complete`, ...). You work in a
-separate UI on the same SQLite file (stored in `/data`), so agents can never approve their own work.
+separate UI on the same SQLite file (`/data/content-writer/`), so agents can never approve their own work.
 
 ## Develop
 
