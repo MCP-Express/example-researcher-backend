@@ -29,12 +29,14 @@ the same SQLite file. The tools only allow the status changes an agent may make.
 | Scout    | `log_new_reference`                              | label, dismiss, create idea from references |
 | Research | `get_task`, `add_research_document`, `research_complete` | review research, approve angle **and slug** (editable) or send back |
 | Writing  | `get_task`, `writing_complete`                   | review PR, give feedback, approve           |
-| Both     | `resolve_feedback`                               |                                             |
+| Any      | `create_idea`, `resolve_feedback`                |                                             |
 
-Six tools in total. The team works on **one task at a time** by default.
+Seven tools in total. The team works on **one task at a time** by default.
 
 - `log_new_reference`: files a reference (title, url, note, labels). If the URL already exists it
   returns "we already have this" with the existing id instead of an error or a duplicate.
+- `create_idea`: an agent can add an idea (title, research direction, optional reference ids) on the user's
+  behalf or for itself. It starts in `research_todo` and is recorded as created by `agent`, so the UI can show it.
 - `get_task({ role? })`: meant to be called by a cron job. `role` (`researcher` or `writer`) is optional and
   only filters which phase the caller wants, so research and writing can run on separate schedules.
   1. If a task is **in progress** (`researching` / `writing`), return it with `fresh: false` and how
