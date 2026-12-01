@@ -4,8 +4,8 @@ A human-in-the-loop content pipeline. AI agents do the research and writing on a
 decides at every gate. Flow control is handled by an MCP server, so agents can only do the steps meant
 for them and can never approve their own work.
 
-> **Status: design phase.** See [DESIGN.md](DESIGN.md) for tools, data model and rules. Only the scaffolded
-> `say_hello` tool exists so far.
+> **Status: implemented, not yet deployed.** The six tools and three agent skills are built and tested
+> locally. See [DESIGN.md](DESIGN.md) for tools, data model and rules. The human UI (Pages) is next.
 
 ## General
 
@@ -54,9 +54,15 @@ Scout logs references ──► Human labels them, creates an Idea ──► Res
 
 ```bash
 npm install
-npm run call -- say_hello '{"name":"Ada"}'   # run a tool locally
+cp .env.example .env                         # DB_PATH for local runs
 npm run typecheck
+npm run call -- log_new_reference '{"title":"Post","url":"https://example.com/post","labels":["ci"]}'
+npm run call -- get_task '{"role":"researcher"}'
+npm run human -- show                        # stands in for the UI: create-idea, approve-research, ...
 npm run package                              # zip to upload in MCP Express
 ```
 
-Tools: `src/tools/`, prompts: `src/prompts/`, skills: `src/skills/`, all exported from `src/mcp.ts`.
+On MCP Express the database defaults to `/data/content-writer/content.sqlite` (persistent). Locally set `DB_PATH`.
+Optional env: `MAX_ACTIVE_TASKS` (default 1), `TASK_LEASE_MINUTES` (default 120).
+
+Code: `src/db.ts` (schema, checked status changes), `src/workflow.ts` (queue), `src/tools/`, `src/skills/`.

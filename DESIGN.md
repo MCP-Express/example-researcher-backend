@@ -1,6 +1,7 @@
-# Design (draft)
+# Design
 
-Not implemented yet. Review this, then we build.
+Implemented: `src/db.ts` (schema, status changes), `src/workflow.ts` (queue), `src/tools/` (six tools),
+`src/skills/` (one per agent role).
 
 ## Concepts
 
@@ -39,13 +40,16 @@ Six tools in total. The team works on **one task at a time** by default.
   only filters which phase the caller wants, so research and writing can run on separate schedules.
   1. If a task is **in progress** (`researching` / `writing`), return it with `fresh: false` and how
      long it has been running. (If a role is given and the busy task is the other phase, return `null`.)
-  2. Else, if fewer than `MAX_ACTIVE_TASKS` are in progress, **start** the next waiting one and return it
+  2. Else, if fewer than `MAX_ACTIVE_TASKS` are in progress (it is exactly 1 by default), **start** the next waiting one and return it
      with `fresh: true`. Order: `rework`, then `writing_todo`, then `research_todo`; oldest first.
   3. Else return `null`.
   The task's `status` tells the cron which agent to run. The result includes the approved angle and slug (for writing), the idea's references,
   documents and open feedback for that stage. A task in progress longer than `TASK_LEASE_MINUTES`
   is considered abandoned and goes back to its waiting status, so a crashed agent never blocks the team.
   The cron should only start an agent when `fresh` is true, otherwise it would double-start one.
+  Tip: with one team slot, a research-only cron can keep the slot busy while approved ideas wait to be
+  written. Use a single cron without `role` (it finishes `rework` and `writing_todo` first), or make sure the
+  writer cron runs at least as often as the researcher cron.
 - `add_research_document`: attaches a document to the current idea.
 - `research_complete`: summary, proposed angles and a **slug** (lowercase, hyphens, e.g. `how-to-pick-a-vector-db`).
   Rejected if another idea already uses the slug. Moves the idea to `research_review`.
@@ -88,7 +92,7 @@ CREATE TABLE idea (
   angle TEXT,            -- approved by a human
   slug TEXT UNIQUE,      -- proposed by the researcher, approved by a human
   pr_url TEXT, revision INTEGER NOT NULL DEFAULT 0,
-  claimed_by TEXT, lease_expires_at TEXT,
+  claimed_by TEXT, started_at TEXT, lease_expires_at TEXT,
   created_by TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );
 CREATE TABLE idea_reference (          -- many-to-many: merge refs into an idea

@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "call": "tsx scripts/call.ts",
+    "human": "tsx scripts/human.ts",
     "package": "node scripts/package.mjs",
     "typecheck": "tsc --noEmit"
   },
