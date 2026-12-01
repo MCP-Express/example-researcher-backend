@@ -124,10 +124,15 @@ override with `DB_PATH` locally). Skills for the scout, researcher and writer ro
 | `TASK_LEASE_MINUTES`| `120`   | After this, an unfinished in-progress task is released. |
 | `DB_PATH`           | `/data/content-writer/content.sqlite` | Database file.          |
 
-## Open questions
+## Decided
 
-1. **More than one active task:** with `MAX_ACTIVE_TASKS > 1`, `get_task` would need a worker id to know
-   which in-progress task is the caller's. Not needed for the default of 1.
+- The SQLite file lives in `/data/content-writer/` and persists; Node 22.5+ is available.
+- The UI is an MCP Express Page that opens the same SQLite file directly.
+- One content repo; the writer agent already knows how to write into it and only needs the approved slug.
 
-Resolved: the UI is an MCP Express Page that opens the same SQLite file directly.
-The writer agent already knows the single content repo and how to write into it; it only needs the approved slug.
+## Not in v1
+
+- `MAX_ACTIVE_TASKS` above 1 works only if `get_task` can tell whose in-progress task is whose (a worker id).
+  The default of 1 doesn't need it.
+
+No open questions.
