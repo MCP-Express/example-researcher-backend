@@ -4,7 +4,7 @@ A human-in-the-loop content pipeline. AI agents do the research and writing on a
 decides at every gate. Flow control is handled by an MCP server, so agents can only do the steps meant
 for them and can never approve their own work.
 
-> **Status: tools implemented, not yet deployed.** The eleven agent tools are built and tested
+> **Status: tools implemented, not yet deployed.** The ten agent tools are built and tested
 > locally. See [DESIGN.md](DESIGN.md) for tools, data model and rules. The human UI (Pages) is next.
 
 ## General
@@ -29,7 +29,7 @@ for them and can never approve their own work.
 | Agent          | Does                                                                                     | Tools                                                  |
 | -------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------ |
 | **Scout**      | Finds content elsewhere (e.g. competitor posts) and logs it as a *Content Reference*.    | `log_new_reference`, `create_idea`                     |
-| **Researcher** | Researches an approved *Content Idea*, links references and attaches documents, proposes angles and a slug. | `get_task`, `get_document`, `add_research_document`, `update_document`, `link_reference`, `research_complete`, `resolve_feedback` |
+| **Researcher** | Researches an approved *Content Idea*, links references and attaches documents, proposes angles and a slug. | `get_task`, `get_document`, `add_research_document`, `update_document`, `log_new_reference`, `research_complete`, `resolve_feedback` |
 | **Writer**     | Writes the article in the content repo for the approved slug, opens a PR, reworks on feedback. | `get_task`, `get_document`, `writing_complete`, `resolve_feedback` |
 
 ## Workflow

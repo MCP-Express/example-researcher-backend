@@ -119,6 +119,13 @@ export function currentIdea(status: "researching" | "writing"): Row {
   return idea;
 }
 
+/** The idea currently in progress (researching or writing); throws a message the agent can act on. */
+export function activeIdea(): Row {
+  const idea = one("SELECT * FROM idea WHERE status IN ('researching','writing') ORDER BY started_at, id LIMIT 1");
+  if (!idea) throw new Error('No task is in progress, so there is nothing to link to. Call get_task first, or leave to_current_task off.');
+  return idea;
+}
+
 /** Extend the lease while an agent is actively working. */
 export function touch(ideaId: number) {
   run("UPDATE idea SET lease_expires_at = ?, updated_at = ? WHERE id = ?", leaseUntil(), now(), ideaId);

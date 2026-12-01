@@ -1,6 +1,6 @@
 # Design
 
-Implemented: `src/db.ts` (schema, status changes), `src/workflow.ts` (queue), `src/tools/` (eleven tools).
+Implemented: `src/db.ts` (schema, status changes), `src/workflow.ts` (queue), `src/tools/` (ten tools).
 
 ## Concepts
 
@@ -27,14 +27,17 @@ the same SQLite file. The tools only allow the status changes an agent may make.
 | Phase    | Agent tools (MCP)                                | Human step (UI)                             |
 | -------- | ------------------------------------------------ | ------------------------------------------- |
 | Scout    | `log_new_reference`                              | review references (mark reviewed), label, dismiss, create idea from them |
-| Research | `get_task`, `add_research_document`, `update_document`, `link_reference`, `research_complete` | review research, approve angle **and slug** (editable) or send back |
+| Research | `get_task`, `add_research_document`, `update_document`, `research_complete` | review research, approve angle **and slug** (editable) or send back |
 | Writing  | `get_task`, `writing_complete`                   | review PR, give feedback, approve           |
 | Any      | `create_idea`, `search`, `get_document`, `resolve_feedback` |                                             |
 
-Eleven tools in total. The team works on **one task at a time** by default.
+Ten tools in total. The team works on **one task at a time** by default.
 
 - `log_new_reference`: files a reference (title, url, note, labels). If the URL already exists it
-  returns "we already have this" with the existing id instead of an error or a duplicate.
+  returns "we already have this" with the existing id instead of an error or a duplicate. By default a reference
+  stands on its own. With `to_current_task: true` (researcher or writer, after `get_task`) it is also linked to the task in
+  progress, including when the URL already exists; it fails with a clear message if nothing is in progress. New
+  references start **unreviewed**.
 - `create_idea`: an agent can add an idea (title, research direction, optional reference ids) on the user's
   behalf or for itself. It starts in `research_todo` and is recorded as created by `agent`, so the UI can show it.
 - `search({ type, query, limit? })`: `type` is `idea` or `reference`. Every word in `query` must match the
@@ -53,9 +56,7 @@ Eleven tools in total. The team works on **one task at a time** by default.
   Tip: with one team slot, a research-only cron can keep the slot busy while approved ideas wait to be
   written. Use a single cron without `role` (it finishes `rework` and `writing_todo` first), or make sure the
   writer cron runs at least as often as the researcher cron.
-- `link_reference({ reference_ids?, new_references? })`: the researcher links existing references (by id) and/or
-  newly found sources to the idea it is working on. New sources are logged first (matched to an existing
-  reference if the URL is known) and start **unreviewed**. Linking twice is harmless.
+
 - `get_document({ id })`: reads the full text of one document. `get_task` lists the idea's documents as
   **metadata only** (`id`, `title`, `kind`, `url`, `mime_type`, `chars`, `created_at`, `updated_at`), never their text, so
   the result stays small. The agent loads only what it needs: its own earlier notes when an idea was sent back, or the
