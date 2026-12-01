@@ -15,7 +15,8 @@ SQLite file.
 5. A writer agent writes the content, opens a pull request and links it on the idea.
 6. You give feedback; the writer reworks it until you approve.
 
-Agents pull work from the board; you approve at every gate.
+Agents use MCP tools named after each phase (`log_new_reference`, `research_complete`, ...). You work in a
+separate UI on the same SQLite file (stored in `/data`), so agents can never approve their own work.
 
 ## Develop
 

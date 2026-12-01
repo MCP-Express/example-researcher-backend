@@ -16,27 +16,26 @@ References are cheap and noisy; ideas are a human decision to invest effort.
 ## Flow
 
 ```
-Reference ──(human picks refs, writes direction)──► Idea
+Reference ──(human, in UI)──► Idea
 Idea:  research_todo → researching → research_review → writing_todo → writing → pr_review → done
                                          ▲ changes          rework ◄──┘ (feedback)
 ```
 
-| Step                  | Who        | Tool                                |
-| --------------------- | ---------- | ----------------------------------- |
-| File + label refs     | scout/human| `create_reference`, `label_reference` |
-| Create idea from refs | **human**  | `create_idea`                       |
-| Research              | researcher | `claim_idea`, `add_document`, `submit_research` |
-| Approve angle         | **human**  | `approve_research` / `request_research_changes` |
-| Write + open PR       | writer     | `claim_idea`, `submit_draft` (PR link) |
-| Review                | **human**  | `add_feedback`, `request_pr_changes` / `approve_pr` |
-| Rework                | writer     | `claim_idea` (gets open feedback), `resolve_feedback`, `submit_draft` |
+MCP tools are for **agents only**. Humans do their steps in the UI (not built here yet), which writes to
+the same SQLite file. The tools only allow the status changes an agent may make.
 
-Reading: `list_references` (filter by label), `get_board`, `get_idea`, `get_document`.
+| Phase    | Agent tools (MCP)                                                | Human step (UI)                                   |
+| -------- | ---------------------------------------------------------------- | ------------------------------------------------- |
+| Scout    | `log_new_reference`, `list_references`                           | label, dismiss, create idea from references       |
+| Research | `start_research`, `add_research_document`, `research_complete`   | review research, approve angle or send back       |
+| Writing  | `start_writing`, `resolve_feedback`, `writing_complete`          | review PR, give feedback, approve                 |
+| Any      | `get_board`, `get_idea`, `release_idea`                          |                                                   |
 
-Rules:
-- Agents **pull** work with `claim_idea({ role })`; claims expire after 2h so nothing gets stuck.
-- Every status change goes through one checked transition function and is written to an event log.
-- Bold steps are human gates; agents never call them (see open question 3).
+- `start_research` / `start_writing` claim the next waiting idea (`research_todo`; `writing_todo` or
+  `rework`) and return it with its references, documents and open feedback. Claims expire after 2h.
+- `research_complete` takes a summary and proposed angles, then moves the idea to `research_review`.
+- `writing_complete` takes the PR link and moves the idea to `pr_review`.
+- Every status change goes through one checked function and is written to `event`.
 
 ## Data (one SQLite file)
 
@@ -44,7 +43,7 @@ Rules:
 CREATE TABLE reference (
   id INTEGER PRIMARY KEY, title TEXT NOT NULL, url TEXT UNIQUE, note TEXT,
   status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new','dismissed')),
-  created_by TEXT NOT NULL, created_at TEXT NOT NULL
+  created_by TEXT NOT NULL, created_at TEXT NOT NULL  -- created_by: scout | human
 );
 CREATE TABLE reference_label (
   reference_id INTEGER NOT NULL REFERENCES reference(id) ON DELETE CASCADE,
@@ -81,12 +80,10 @@ CREATE TABLE event (                   -- append-only history
 );
 ```
 
-Storage: built-in `node:sqlite` (no native deps), file at `DB_PATH` (default `./data/content.sqlite`).
-Skills for each agent role and review prompts for the human come after the tools.
+Storage: built-in `node:sqlite`, file at `/data/content.sqlite` (the persistent folder on MCP Express;
+override with `DB_PATH` locally). Skills for the scout, researcher and writer roles come after the tools.
 
 ## Open questions
 
-1. **Does the SQLite file persist on MCP Express?** If the host resets its disk, we lose the data. Biggest risk.
-2. **Node 22.5+ available?** Needed for `node:sqlite`.
-3. **Can agents be blocked from the human tools?** Without per-client credentials, `actor` is self-declared.
-4. **Target repo:** one global repo, or set per idea?
+1. **Target repo:** one global repo, or set per idea?
+2. **UI access:** the UI must open the same file in `/data` (SQLite WAL handles two processes). Fine, or will it run elsewhere?
