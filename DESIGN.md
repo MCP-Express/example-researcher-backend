@@ -24,17 +24,26 @@ Idea:  research_todo → researching → research_review → writing_todo → wr
 MCP tools are for **agents only**. Humans do their steps in the UI (not built here yet), which writes to
 the same SQLite file. The tools only allow the status changes an agent may make.
 
-| Phase    | Agent tools (MCP)                                                | Human step (UI)                                   |
-| -------- | ---------------------------------------------------------------- | ------------------------------------------------- |
-| Scout    | `log_new_reference`, `list_references`                           | label, dismiss, create idea from references       |
-| Research | `start_research`, `add_research_document`, `resolve_feedback`, `research_complete` | review research, approve angle or send back       |
-| Writing  | `start_writing`, `resolve_feedback`, `writing_complete`          | review PR, give feedback, approve                 |
-| Any      | `get_board`, `get_idea`, `release_idea`                          |                                                   |
+| Phase    | Agent tools (MCP)                                | Human step (UI)                             |
+| -------- | ------------------------------------------------ | ------------------------------------------- |
+| Scout    | `log_new_reference`                              | label, dismiss, create idea from references |
+| Research | `get_task`, `add_research_document`, `research_complete` | review research, approve angle or send back |
+| Writing  | `get_task`, `writing_complete`                   | review PR, give feedback, approve           |
+| Both     | `resolve_feedback`                               |                                             |
 
-- `start_research` / `start_writing` claim the next waiting idea (`research_todo`; `writing_todo` or
-  `rework`) and return it with its references, documents and open feedback. Claims expire after 2h.
-- `research_complete` takes a summary and proposed angles, then moves the idea to `research_review`.
-- `writing_complete` takes the PR link and moves the idea to `pr_review`.
+Six tools in total.
+
+- `log_new_reference`: files a reference (title, url, note, labels). If the URL already exists it
+  returns "we already have this" with the existing id instead of an error or a duplicate.
+- `get_task({ role })`, role is `researcher` or `writer`: returns the role's **current** task, or if it
+  has none, claims the next waiting idea (`research_todo`; `writing_todo` or `rework`). It returns
+  `null` when nothing is waiting. A role holds **one task at a time**, so there's no release tool; an
+  unfinished claim expires after 2h. The result includes the idea's references, documents and open
+  feedback for that stage.
+- `add_research_document`: attaches a document to the current idea.
+- `research_complete`: summary + proposed angles, moves the idea to `research_review`.
+- `writing_complete`: PR link, moves the idea to `pr_review`.
+- `resolve_feedback`: marks feedback comments addressed, with an optional reply.
 - Every status change goes through one checked function and is written to `event`.
 
 ## Feedback
@@ -43,7 +52,7 @@ One `feedback` table, one row per comment, tagged with the `stage` it belongs to
 
 1. **Human (UI)** adds comments, then sends the idea back: research stage → `research_todo`,
    PR stage → `rework`. (Approving instead moves it forward.)
-2. **Agent** calls `start_research` / `start_writing`; the result includes that idea's **open** feedback
+2. **Agent** calls `get_task`; the result includes that idea's **open** feedback
    for its own stage only.
 3. Agent does the work, calls `resolve_feedback({ ids })` for each comment it addressed (optionally
    with a short reply), then `research_complete` / `writing_complete`.
