@@ -31,15 +31,21 @@ the same SQLite file. The tools only allow the status changes an agent may make.
 | Writing  | `get_task`, `writing_complete`                   | review PR, give feedback, approve           |
 | Both     | `resolve_feedback`                               |                                             |
 
-Six tools in total.
+Six tools in total. The team works on **one task at a time** by default.
 
 - `log_new_reference`: files a reference (title, url, note, labels). If the URL already exists it
   returns "we already have this" with the existing id instead of an error or a duplicate.
-- `get_task({ role })`, role is `researcher` or `writer`: returns the role's **current** task, or if it
-  has none, claims the next waiting idea (`research_todo`; `writing_todo` or `rework`). It returns
-  `null` when nothing is waiting. A role holds **one task at a time**, so there's no release tool; an
-  unfinished claim expires after 2h. The result includes the idea's references, documents and open
-  feedback for that stage.
+- `get_task({ role? })`: meant to be called by a cron job. `role` (`researcher` or `writer`) is optional and
+  only filters which phase the caller wants, so research and writing can run on separate schedules.
+  1. If a task is **in progress** (`researching` / `writing`), return it with `fresh: false` and how
+     long it has been running. (If a role is given and the busy task is the other phase, return `null`.)
+  2. Else, if fewer than `MAX_ACTIVE_TASKS` are in progress, **start** the next waiting one and return it
+     with `fresh: true`. Order: `rework`, then `writing_todo`, then `research_todo`; oldest first.
+  3. Else return `null`.
+  The task's `status` tells the cron which agent to run. The result includes the idea's references,
+  documents and open feedback for that stage. A task in progress longer than `TASK_LEASE_MINUTES`
+  is considered abandoned and goes back to its waiting status, so a crashed agent never blocks the team.
+  The cron should only start an agent when `fresh` is true, otherwise it would double-start one.
 - `add_research_document`: attaches a document to the current idea.
 - `research_complete`: summary + proposed angles, moves the idea to `research_review`.
 - `writing_complete`: PR link, moves the idea to `pr_review`.
@@ -106,7 +112,17 @@ CREATE TABLE event (                   -- append-only history
 Storage: built-in `node:sqlite`, file at `/data/content-writer/content.sqlite` (the persistent folder on MCP Express;
 override with `DB_PATH` locally). Skills for the scout, researcher and writer roles come after the tools.
 
+## Configuration (env, all optional)
+
+| Variable            | Default | Meaning                                              |
+| ------------------- | ------- | ---------------------------------------------------- |
+| `MAX_ACTIVE_TASKS`  | `1`     | Tasks in progress at once, for the whole team.        |
+| `TASK_LEASE_MINUTES`| `120`   | After this, an unfinished in-progress task is released. |
+| `DB_PATH`           | `/data/content-writer/content.sqlite` | Database file.          |
+
 ## Open questions
 
-1. **Target repo:** one global repo, or set per idea?
-2. **UI access:** the UI (MCP Express Pages) must read and write the same SQLite file. Can a Page open files in `/data`, or does it only reach the server through tools?
+1. **More than one active task:** with `MAX_ACTIVE_TASKS > 1`, `get_task` would need a worker id to know
+   which in-progress task is the caller's. Not needed for the default of 1.
+2. **Target repo:** one global repo, or set per idea?
+3. **UI access:** the UI (MCP Express Pages) must read and write the same SQLite file. Can a Page open files in `/data`, or does it only reach the server through tools?
