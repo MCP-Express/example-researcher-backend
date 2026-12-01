@@ -5,7 +5,3 @@ export { addResearchDocument } from "./tools/add-research-document.js";
 export { researchComplete } from "./tools/research-complete.js";
 export { writingComplete } from "./tools/writing-complete.js";
 export { resolveFeedback } from "./tools/resolve-feedback.js";
-
-export { scoutReferences } from "./skills/scout-references.js";
-export { researchIdea } from "./skills/research-idea.js";
-export { writeArticle } from "./skills/write-article.js";

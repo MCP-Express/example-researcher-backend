@@ -1,7 +1,6 @@
 # Design
 
-Implemented: `src/db.ts` (schema, status changes), `src/workflow.ts` (queue), `src/tools/` (six tools),
-`src/skills/` (one per agent role).
+Implemented: `src/db.ts` (schema, status changes), `src/workflow.ts` (queue), `src/tools/` (six tools).
 
 ## Concepts
 
@@ -118,7 +117,7 @@ CREATE TABLE event (                   -- append-only history
 ```
 
 Storage: built-in `node:sqlite`, file at `/data/content-writer/content.sqlite` (the persistent folder on MCP Express;
-override with `DB_PATH` locally). Skills for the scout, researcher and writer roles come after the tools.
+override with `DB_PATH` locally).
 
 ## Configuration (env, all optional)
 
