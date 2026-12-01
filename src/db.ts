@@ -79,24 +79,32 @@ CREATE INDEX IF NOT EXISTS event_entity ON event (entity, entity_id);
 
 export type Row = Record<string, any>;
 
-export const dbPath = () => process.env.DB_PATH || "/data/content-writer/content.sqlite";
+export const dbPath = () => process.env.DB_PATH || "/app/data/content-writer/content.sqlite";
 export const now = () => new Date().toISOString();
 
 let conn: DatabaseSync | undefined;
 
-/** The shared connection, created on first use (never at import time). */
+/** The shared connection, created on first use (never at import time). A failure is not cached, so the next call retries. */
 export function db(): DatabaseSync {
   if (conn) return conn;
   const path = dbPath();
-  mkdirSync(dirname(path), { recursive: true });
-  const d = new DatabaseSync(path);
-  d.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
-  const version = (d.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
-  if (version < 1) {
-    d.exec(SCHEMA);
-    d.exec("PRAGMA user_version = 1");
+  try {
+    mkdirSync(dirname(path), { recursive: true });
+    const d = new DatabaseSync(path);
+    d.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
+    const version = (d.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
+    if (version < 1) {
+      d.exec(SCHEMA);
+      d.exec("PRAGMA user_version = 1");
+    }
+    return (conn = d);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `Cannot open the database at ${path}: ${reason}. ` +
+        "Set the DB_PATH environment variable to a writable file path (e.g. /app/data/content-writer/content.sqlite).",
+    );
   }
-  return (conn = d);
 }
 
 export const all = <T = Row>(sql: string, ...params: SQLInputValue[]) => db().prepare(sql).all(...params) as T[];
