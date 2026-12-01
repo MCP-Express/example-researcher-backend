@@ -1,6 +1,6 @@
 # Design
 
-Implemented: `src/db.ts` (schema, status changes), `src/workflow.ts` (queue), `src/tools/` (nine tools).
+Implemented: `src/db.ts` (schema, status changes), `src/workflow.ts` (queue), `src/tools/` (ten tools).
 
 ## Concepts
 
@@ -29,9 +29,9 @@ the same SQLite file. The tools only allow the status changes an agent may make.
 | Scout    | `log_new_reference`                              | review references (mark reviewed), label, dismiss, create idea from them |
 | Research | `get_task`, `add_research_document`, `link_reference`, `research_complete` | review research, approve angle **and slug** (editable) or send back |
 | Writing  | `get_task`, `writing_complete`                   | review PR, give feedback, approve           |
-| Any      | `create_idea`, `search`, `resolve_feedback`      |                                             |
+| Any      | `create_idea`, `search`, `get_document`, `resolve_feedback` |                                             |
 
-Nine tools in total. The team works on **one task at a time** by default.
+Ten tools in total. The team works on **one task at a time** by default.
 
 - `log_new_reference`: files a reference (title, url, note, labels). If the URL already exists it
   returns "we already have this" with the existing id instead of an error or a duplicate.
@@ -46,7 +46,7 @@ Nine tools in total. The team works on **one task at a time** by default.
   2. Else, if fewer than `MAX_ACTIVE_TASKS` are in progress (it is exactly 1 by default), **start** the next waiting one and return it
      with `fresh: true`. Order: `rework`, then `writing_todo`, then `research_todo`; oldest first.
   3. Else return `null`.
-  The task's `status` tells the cron which agent to run. The result includes the approved angle and slug (for writing), the idea's references,
+  The task's `status` tells the cron which agent to run. The result includes the idea (with the `proposed_angles` and `slug` from the last research, and the approved `angle`), its references,
   documents and open feedback for that stage. A task in progress longer than `TASK_LEASE_MINUTES`
   is considered abandoned and goes back to its waiting status, so a crashed agent never blocks the team.
   The cron should only start an agent when `fresh` is true, otherwise it would double-start one.
@@ -56,9 +56,13 @@ Nine tools in total. The team works on **one task at a time** by default.
 - `link_reference({ reference_ids?, new_references? })`: the researcher links existing references (by id) and/or
   newly found sources to the idea it is working on. New sources are logged first (matched to an existing
   reference if the URL is known) and start **unreviewed**. Linking twice is harmless.
+- `get_document({ id })`: reads the full text of one document. `get_task` lists the idea's documents with their
+  text but cuts each at 20,000 characters (`truncated: true`, `chars` gives the real size), so use this to read
+  the rest, e.g. your own earlier research when an idea was sent back. Read-only.
 - `add_research_document`: attaches a document to the current idea.
 - `research_complete`: summary, proposed angles and a **slug** (lowercase, hyphens, e.g. `how-to-pick-a-vector-db`).
-  Rejected if another idea already uses the slug. Moves the idea to `research_review`.
+  Rejected if another idea already uses the slug. Moves the idea to `research_review`. A new submission
+  **replaces** the previous summary; source, note and data documents are kept.
 - `writing_complete`: PR link, moves the idea to `pr_review`.
 - `resolve_feedback`: marks feedback comments addressed, with an optional reply.
 - Every status change goes through one checked function and is written to `event`.

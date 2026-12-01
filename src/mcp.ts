@@ -3,6 +3,7 @@ export { logNewReference } from "./tools/log-new-reference.js";
 export { createIdea } from "./tools/create-idea.js";
 export { search } from "./tools/search.js";
 export { linkReference } from "./tools/link-reference.js";
+export { getDocument } from "./tools/get-document.js";
 export { getTaskTool } from "./tools/get-task.js";
 export { addResearchDocument } from "./tools/add-research-document.js";
 export { researchComplete } from "./tools/research-complete.js";

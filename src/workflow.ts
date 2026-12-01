@@ -52,6 +52,7 @@ function context(idea: Row, fresh: boolean) {
     idea.id,
   ).map(({ content, ...d }) => ({
     ...d,
+    chars: content ? content.length : 0,
     content: content && content.length > MAX_DOC_CHARS ? content.slice(0, MAX_DOC_CHARS) : content,
     truncated: Boolean(content && content.length > MAX_DOC_CHARS),
   }));
@@ -70,6 +71,7 @@ function context(idea: Row, fresh: boolean) {
       title: idea.title,
       status: idea.status,
       direction: idea.direction,
+      proposed_angles: idea.proposed_angles ? JSON.parse(idea.proposed_angles) : null,
       angle: idea.angle,
       slug: idea.slug,
       pr_url: idea.pr_url,
