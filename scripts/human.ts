@@ -1,6 +1,6 @@
 // Stands in for the human UI while developing: npm run human -- <command> '<json>'
 // Uses the same database (DB_PATH) and the same checked transitions as the tools.
-// Commands: create-idea, send-back-research, approve-research, request-pr-changes, approve-pr, show
+// Commands: mark-reviewed, create-idea, send-back-research, approve-research, request-pr-changes, approve-pr, show
 import { all, logEvent, now, one, run, transition, tx } from "../src/db.js";
 
 try {
@@ -13,6 +13,10 @@ const [command, json = "{}"] = process.argv.slice(2);
 const a = JSON.parse(json) as Record<string, any>;
 
 const commands: Record<string, () => unknown> = {
+  "mark-reviewed": () => {
+    run("UPDATE reference SET reviewed_at = ? WHERE id = ?", now(), a.id);
+    return "reviewed";
+  },
   "create-idea": () =>
     tx(() => {
       const id = Number(
@@ -48,7 +52,7 @@ const commands: Record<string, () => unknown> = {
     }),
   "approve-pr": () => tx(() => (transition(a.id, "done", "human"), "done")),
   show: () => ({
-    references: all("SELECT r.id, r.title, r.url, group_concat(l.label) AS labels FROM reference r LEFT JOIN reference_label l ON l.reference_id = r.id GROUP BY r.id"),
+    references: all("SELECT r.id, r.title, r.url, r.reviewed_at, group_concat(l.label) AS labels FROM reference r LEFT JOIN reference_label l ON l.reference_id = r.id GROUP BY r.id"),
     ideas: all("SELECT id, title, status, slug, angle, pr_url, claimed_by FROM idea"),
     feedback: all("SELECT id, idea_id, stage, body, resolved_at, reply FROM feedback"),
   }),

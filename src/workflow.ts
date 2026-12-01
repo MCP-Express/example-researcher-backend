@@ -17,8 +17,6 @@ export const maxActive = () => intFromEnv("MAX_ACTIVE_TASKS", 1);
 export const leaseMinutes = () => intFromEnv("TASK_LEASE_MINUTES", 120);
 export const leaseUntil = () => new Date(Date.now() + leaseMinutes() * 60_000).toISOString();
 
-const MAX_DOC_CHARS = 20_000;
-
 /** Put abandoned in-progress ideas back in their waiting column. Call inside `tx`. */
 function releaseExpired() {
   const expired = all<{ id: number; status: string; pr_url: string | null }>(
@@ -36,24 +34,22 @@ function releaseExpired() {
 function context(idea: Row, fresh: boolean) {
   const researching = idea.status === "researching";
   const references = all(
-    `SELECT r.id, r.title, r.url, r.note FROM reference r
+    `SELECT r.id, r.title, r.url, r.note, r.reviewed_at FROM reference r
      JOIN idea_reference ir ON ir.reference_id = r.id WHERE ir.idea_id = ? ORDER BY r.id`,
     idea.id,
-  ).map((r) => ({
+  ).map(({ reviewed_at, ...r }) => ({
     ...r,
+    reviewed: Boolean(reviewed_at),
     labels: all<{ label: string }>("SELECT label FROM reference_label WHERE reference_id = ? ORDER BY label", r.id).map(
       (l) => l.label,
     ),
   }));
   const documents = all(
-    `SELECT id, kind, title, url, mime_type, content, length(blob) AS blob_bytes
+    `SELECT id, kind, title, url, mime_type, length(content) AS chars, length(blob) AS blob_bytes,
+            created_by, created_at, COALESCE(updated_at, created_at) AS updated_at
      FROM document WHERE idea_id = ? ORDER BY id`,
     idea.id,
-  ).map(({ content, ...d }) => ({
-    ...d,
-    content: content && content.length > MAX_DOC_CHARS ? content.slice(0, MAX_DOC_CHARS) : content,
-    truncated: Boolean(content && content.length > MAX_DOC_CHARS),
-  }));
+  );
   const openFeedback = all(
     "SELECT id, body, author, created_at FROM feedback WHERE idea_id = ? AND stage = ? AND resolved_at IS NULL ORDER BY id",
     idea.id,
@@ -69,6 +65,7 @@ function context(idea: Row, fresh: boolean) {
       title: idea.title,
       status: idea.status,
       direction: idea.direction,
+      proposed_angles: idea.proposed_angles ? JSON.parse(idea.proposed_angles) : null,
       angle: idea.angle,
       slug: idea.slug,
       pr_url: idea.pr_url,
@@ -77,8 +74,8 @@ function context(idea: Row, fresh: boolean) {
     documents,
     open_feedback: openFeedback,
     next: researching
-      ? "Research the idea, add_research_document for what you find, resolve_feedback for each open comment, then research_complete."
-      : "Write the content for the approved slug in the content repo, resolve_feedback for each open comment, then writing_complete with the PR link.",
+      ? "Read earlier work with get_document (see documents), research the idea, add_research_document or update_document for what you find, resolve_feedback for each open comment, then research_complete."
+      : "Read the research summary and sources with get_document, write the content for the approved slug in the content repo, resolve_feedback for each open comment, then writing_complete with the PR link.",
   };
 }
 

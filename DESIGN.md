@@ -1,15 +1,15 @@
 # Design
 
-Implemented: `src/db.ts` (schema, status changes), `src/workflow.ts` (queue), `src/tools/` (six tools).
+Implemented: `src/db.ts` (schema, status changes), `src/workflow.ts` (queue), `src/tools/` (eleven tools).
 
 ## Concepts
 
 - **Content Reference**: something we picked up elsewhere (a competitor post, an article). Has a URL,
-  a short note and **labels**. Filed by a scout agent or a human.
+  a short note, **labels** and a **reviewed** flag. Filed by a scout agent, a researcher or a human.
 - **Content Idea**: where content creation starts. Built from one or more references (merged by label
   or picked by hand) plus a human's research direction. This is the card on the board.
 - **Document**: research material the researcher attaches to an idea.
-- **Feedback**: a human comment on an idea, to be addressed.
+- **Feedback**: a human comment on an idea, written in the UI, that an agent must address.
 
 References are cheap and noisy; ideas are a human decision to invest effort.
 
@@ -26,12 +26,12 @@ the same SQLite file. The tools only allow the status changes an agent may make.
 
 | Phase    | Agent tools (MCP)                                | Human step (UI)                             |
 | -------- | ------------------------------------------------ | ------------------------------------------- |
-| Scout    | `log_new_reference`                              | label, dismiss, create idea from references |
-| Research | `get_task`, `add_research_document`, `research_complete` | review research, approve angle **and slug** (editable) or send back |
+| Scout    | `log_new_reference`                              | review references (mark reviewed), label, dismiss, create idea from them |
+| Research | `get_task`, `add_research_document`, `update_document`, `link_reference`, `research_complete` | review research, approve angle **and slug** (editable) or send back |
 | Writing  | `get_task`, `writing_complete`                   | review PR, give feedback, approve           |
-| Any      | `create_idea`, `search`, `resolve_feedback`      |                                             |
+| Any      | `create_idea`, `search`, `get_document`, `resolve_feedback` |                                             |
 
-Eight tools in total. The team works on **one task at a time** by default.
+Eleven tools in total. The team works on **one task at a time** by default.
 
 - `log_new_reference`: files a reference (title, url, note, labels). If the URL already exists it
   returns "we already have this" with the existing id instead of an error or a duplicate.
@@ -46,16 +46,27 @@ Eight tools in total. The team works on **one task at a time** by default.
   2. Else, if fewer than `MAX_ACTIVE_TASKS` are in progress (it is exactly 1 by default), **start** the next waiting one and return it
      with `fresh: true`. Order: `rework`, then `writing_todo`, then `research_todo`; oldest first.
   3. Else return `null`.
-  The task's `status` tells the cron which agent to run. The result includes the approved angle and slug (for writing), the idea's references,
-  documents and open feedback for that stage. A task in progress longer than `TASK_LEASE_MINUTES`
+  The task's `status` tells the cron which agent to run. The result includes the idea (with the `proposed_angles` and `slug` from the last research, and the approved `angle`), its references,
+  the document list and open feedback for that stage. A task in progress longer than `TASK_LEASE_MINUTES`
   is considered abandoned and goes back to its waiting status, so a crashed agent never blocks the team.
   The cron should only start an agent when `fresh` is true, otherwise it would double-start one.
   Tip: with one team slot, a research-only cron can keep the slot busy while approved ideas wait to be
   written. Use a single cron without `role` (it finishes `rework` and `writing_todo` first), or make sure the
   writer cron runs at least as often as the researcher cron.
+- `link_reference({ reference_ids?, new_references? })`: the researcher links existing references (by id) and/or
+  newly found sources to the idea it is working on. New sources are logged first (matched to an existing
+  reference if the URL is known) and start **unreviewed**. Linking twice is harmless.
+- `get_document({ id })`: reads the full text of one document. `get_task` lists the idea's documents as
+  **metadata only** (`id`, `title`, `kind`, `url`, `mime_type`, `chars`, `created_at`, `updated_at`), never their text, so
+  the result stays small. The agent loads only what it needs: its own earlier notes when an idea was sent back, or the
+  research summary and sources when writing. Read-only.
+- `update_document({ id, content?, title? })`: the researcher replaces the text and/or title of a document on the idea
+  it is working on (read it first with `get_document`). The research summary is excluded: it changes only through
+  `research_complete`. Sets `updated_at`.
 - `add_research_document`: attaches a document to the current idea.
 - `research_complete`: summary, proposed angles and a **slug** (lowercase, hyphens, e.g. `how-to-pick-a-vector-db`).
-  Rejected if another idea already uses the slug. Moves the idea to `research_review`.
+  Rejected if another idea already uses the slug. Moves the idea to `research_review`. A new submission
+  **replaces** the previous summary; source, note and data documents are kept.
 - `writing_complete`: PR link, moves the idea to `pr_review`.
 - `resolve_feedback`: marks feedback comments addressed, with an optional reply.
 - Every status change goes through one checked function and is written to `event`.
@@ -64,15 +75,47 @@ Eight tools in total. The team works on **one task at a time** by default.
 
 One `feedback` table, one row per comment, tagged with the `stage` it belongs to (`research` or `pr`).
 
-1. **Human (UI)** adds comments, then sends the idea back: research stage → `research_todo`,
-   PR stage → `rework`. (Approving instead moves it forward.)
-2. **Agent** calls `get_task`; the result includes that idea's **open** feedback
-   for its own stage only.
-3. Agent does the work, calls `resolve_feedback({ ids })` for each comment it addressed (optionally
-   with a short reply), then `research_complete` / `writing_complete`.
-4. Human sees resolved vs open comments in the UI and approves or sends it back again.
+1. **Human (UI)** adds comments with the matching `stage`, then sends the idea back: research stage →
+   `research_todo`, PR stage → `rework`. (Approving instead moves it forward.)
+2. **Agent** calls `get_task`. The result has an `open_feedback` list: unresolved comments for the phase it
+   is working on (`research` comments for the researcher, `pr` comments for the writer), each with `id`,
+   `body`, `author` and `created_at`. Comments from the other stage are never shown.
+3. Agent does the work, then calls `resolve_feedback({ items: [{ id, reply? }] })` for each comment it
+   addressed, then `research_complete` / `writing_complete`.
+4. Human sees resolved vs open comments and replies in the UI and approves or sends it back again.
 
 Completing with open feedback left is rejected, so nothing gets silently skipped.
+
+Things to know:
+
+- Feedback only reaches an agent once the idea is **sent back**. A comment left on an idea that is waiting in
+  `research_review` or `pr_review` is not picked up until the status changes.
+- Calling `get_task` again reloads the task, so a comment added while an agent is working shows up on its next
+  `get_task` call.
+- A comment with the wrong `stage` is invisible to the agent that needs it, so the UI must set it correctly.
+
+Every reference has a **reviewed** flag (`reviewed_at`, empty until a human sets it in the UI). Agents can't set it;
+`get_task` and `search` show it as `reviewed: true/false`, so you can go through unreviewed references yourself,
+including ones the researcher added, before an idea moves forward. It is a signal, not a lock: nothing is blocked
+automatically. The schema version is 3; older databases are upgraded on first use.
+
+## What the UI writes
+
+The UI (a Page) writes to the same file. It does these, following the status changes in `src/db.ts`
+(`TRANSITIONS`) and writing an `event` row for each:
+
+| Human action               | Writes                                                                                      |
+| -------------------------- | ------------------------------------------------------------------------------------------- |
+| Mark a reference reviewed  | `reference.reviewed_at = now`                                                               |
+| Label / dismiss a reference| rows in `reference_label`; `reference.status = 'dismissed'`                                  |
+| Create an idea             | `idea` (created_by `human`) + `idea_reference` rows; starts in `research_todo`              |
+| Send research back         | `feedback` (stage `research`) + status `research_todo`                                      |
+| Approve angle and slug     | `idea.angle`, `idea.slug` (editable), status `writing_todo`                                 |
+| Request PR changes         | `feedback` (stage `pr`) + status `rework`, `revision + 1`                                   |
+| Approve the PR             | status `done`                                                                               |
+| Cancel an idea             | status `cancelled`                                                                          |
+
+`npm run human` (`scripts/human.ts`) does these against the same database and is a working reference.
 
 ## Data (one SQLite file)
 
@@ -80,6 +123,7 @@ Completing with open feedback left is rejected, so nothing gets silently skipped
 CREATE TABLE reference (
   id INTEGER PRIMARY KEY, title TEXT NOT NULL, url TEXT UNIQUE, note TEXT,
   status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new','dismissed')),
+  reviewed_at TEXT,                    -- NULL until a human has looked at it (set in the UI)
   created_by TEXT NOT NULL, created_at TEXT NOT NULL  -- created_by: scout | human
 );
 CREATE TABLE reference_label (
@@ -107,7 +151,7 @@ CREATE TABLE document (
   id INTEGER PRIMARY KEY, idea_id INTEGER NOT NULL REFERENCES idea(id) ON DELETE CASCADE,
   kind TEXT NOT NULL CHECK (kind IN ('source','note','data','summary')),
   title TEXT NOT NULL, url TEXT, mime_type TEXT NOT NULL DEFAULT 'text/markdown',
-  content TEXT, blob BLOB, created_by TEXT NOT NULL, created_at TEXT NOT NULL
+  content TEXT, blob BLOB, created_by TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT
 );
 CREATE TABLE feedback (
   id INTEGER PRIMARY KEY, idea_id INTEGER NOT NULL REFERENCES idea(id) ON DELETE CASCADE,
