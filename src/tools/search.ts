@@ -40,13 +40,14 @@ export const search = defineTool({
       )
       .join(" AND ");
     const rows = all(
-      `SELECT r.id, r.title, r.url, r.note, r.status, r.created_by FROM reference r
+      `SELECT r.id, r.title, r.url, r.note, r.status, r.reviewed_at, r.created_by FROM reference r
        WHERE ${where} ORDER BY r.id DESC LIMIT ?`,
       ...terms.flatMap((t) => [t, t, t, t]),
       limit,
     );
-    const results = rows.map((r) => ({
+    const results = rows.map(({ reviewed_at, ...r }) => ({
       ...r,
+      reviewed: Boolean(reviewed_at),
       labels: all<{ label: string }>("SELECT label FROM reference_label WHERE reference_id = ? ORDER BY label", r.id).map(
         (l) => l.label,
       ),

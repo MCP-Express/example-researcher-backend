@@ -33,6 +33,7 @@ const SCHEMA = `
 CREATE TABLE IF NOT EXISTS reference (
   id INTEGER PRIMARY KEY, title TEXT NOT NULL, url TEXT UNIQUE, note TEXT,
   status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new','dismissed')),
+  reviewed_at TEXT,
   created_by TEXT NOT NULL, created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS reference_label (
@@ -93,10 +94,9 @@ export function db(): DatabaseSync {
     const d = new DatabaseSync(path);
     d.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
     const version = (d.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
-    if (version < 1) {
-      d.exec(SCHEMA);
-      d.exec("PRAGMA user_version = 1");
-    }
+    if (version < 1) d.exec(SCHEMA);
+    else if (version < 2) d.exec("ALTER TABLE reference ADD COLUMN reviewed_at TEXT");
+    if (version < 2) d.exec("PRAGMA user_version = 2");
     return (conn = d);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);

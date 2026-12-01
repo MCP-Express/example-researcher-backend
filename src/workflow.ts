@@ -36,11 +36,12 @@ function releaseExpired() {
 function context(idea: Row, fresh: boolean) {
   const researching = idea.status === "researching";
   const references = all(
-    `SELECT r.id, r.title, r.url, r.note FROM reference r
+    `SELECT r.id, r.title, r.url, r.note, r.reviewed_at FROM reference r
      JOIN idea_reference ir ON ir.reference_id = r.id WHERE ir.idea_id = ? ORDER BY r.id`,
     idea.id,
-  ).map((r) => ({
+  ).map(({ reviewed_at, ...r }) => ({
     ...r,
+    reviewed: Boolean(reviewed_at),
     labels: all<{ label: string }>("SELECT label FROM reference_label WHERE reference_id = ? ORDER BY label", r.id).map(
       (l) => l.label,
     ),
