@@ -1,0 +1,21 @@
+{
+  "name": "example-researcher-backend",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MCP tools, prompts and skills for MCP Express",
+  "type": "module",
+  "scripts": {
+    "call": "tsx scripts/call.ts",
+    "package": "node scripts/package.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@mcpexpress/core": "^0.5.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3"
+  }
+}
