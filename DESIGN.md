@@ -125,4 +125,5 @@ override with `DB_PATH` locally). Skills for the scout, researcher and writer ro
 1. **More than one active task:** with `MAX_ACTIVE_TASKS > 1`, `get_task` would need a worker id to know
    which in-progress task is the caller's. Not needed for the default of 1.
 2. **Target repo:** one global repo, or set per idea?
-3. **UI access:** the UI (MCP Express Pages) must read and write the same SQLite file. Can a Page open files in `/data`, or does it only reach the server through tools?
+
+Resolved: the UI is an MCP Express Page that opens the same SQLite file directly.
