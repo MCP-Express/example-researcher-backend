@@ -1,22 +1,54 @@
 # Example Researcher Backend
 
-An [MCP Express](https://mcpexpress.com) server for a kanban-style, AI-assisted content research and
-writing workflow. Humans and AI agents share one board through MCP tools; all data lives in a single
-SQLite file.
+A human-in-the-loop content pipeline. AI agents do the research and writing on a schedule; a human
+decides at every gate. Flow control is handled by an MCP server, so agents can only do the steps meant
+for them and can never approve their own work.
 
-> **Status: design phase.** See [DESIGN.md](DESIGN.md). Only the scaffolded `say_hello` tool exists so far.
+> **Status: design phase.** See [DESIGN.md](DESIGN.md) for tools, data model and rules. Only the scaffolded
+> `say_hello` tool exists so far.
 
-## Idea
+## General
 
-1. A scout (agent or you) files **Content References**: content found elsewhere, with labels.
-2. You turn one or more references into a **Content Idea** and give a research direction.
-3. A researcher agent researches it and attaches documents.
-4. You approve the angle.
-5. A writer agent writes the content, opens a pull request and links it on the idea.
-6. You give feedback; the writer reworks it until you approve.
+- **Crons assign work to agents.** A cron job calls `get_task` every N minutes. If there is work, it starts
+  the matching agent; if not, nothing happens.
+- **One task at a time** for the whole team (configurable with `MAX_ACTIVE_TASKS`).
+- **Humans work in a UI**, not through MCP tools. All state is a single SQLite file shared by the MCP
+  server and the UI.
 
-Agents use MCP tools named after each phase (`log_new_reference`, `research_complete`, ...). You work in a
-separate UI on the same SQLite file (`/data/content-writer/`), so agents can never approve their own work.
+## Built with
+
+- **MCP Express**: hosts the MCP server (the agent tools) and the persistent `/data` folder.
+- **MCP Express Pages**: the human UI (board, review, approvals). Pages is available in the registered
+  community version and opens the same SQLite file directly.
+- **Hermes**: runs the agents and their cron schedules.
+
+## Agents
+
+| Agent          | Does                                                                                     | Tools                                                  |
+| -------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| **Scout**      | Finds content elsewhere (e.g. competitor posts) and logs it as a *Content Reference*.    | `log_new_reference`                                    |
+| **Researcher** | Researches an approved *Content Idea*, attaches documents, proposes angles and a slug.   | `get_task`, `add_research_document`, `research_complete`, `resolve_feedback` |
+| **Writer**     | Writes the article in the content repo for the approved slug, opens a PR, reworks on feedback. | `get_task`, `writing_complete`, `resolve_feedback` |
+
+## Workflow
+
+```
+Scout logs references ──► Human labels them, creates an Idea ──► Researcher researches
+      ▲                                                                   │
+      │                                          Human approves angle + slug (or sends back)
+      │                                                                   ▼
+   (cron)                                     Writer writes + opens PR ──► Human reviews PR
+                                                          ▲                     │
+                                                          └─── feedback ◄───────┘ approve → done
+```
+
+1. **Scout** logs content it finds. Duplicate URLs are ignored.
+2. **Human** reviews references (labels, dismisses) and creates a *Content Idea* from one or more of them,
+   with a research direction.
+3. **Researcher** is started by the cron, researches, attaches documents, and submits proposed angles and a slug.
+4. **Human** approves the angle and slug, or sends it back with feedback.
+5. **Writer** is started by the cron, writes the content, opens a pull request and records the link.
+6. **Human** reviews the PR. Feedback sends it back to the writer; approval finishes the idea.
 
 ## Develop
 
