@@ -19,7 +19,7 @@ for them and can never approve their own work.
 
 ## Built with
 
-- **MCP Express**: hosts the MCP server (the agent tools) and the persistent `/data` folder.
+- **MCP Express**: hosts the MCP server (the agent tools) and the persistent `/app/data` folder.
 - **MCP Express Pages**: the human UI (board, review, approvals). Pages is available in the registered
   community version and opens the same SQLite file directly.
 - **Hermes**: runs the agents and their cron schedules.
@@ -64,7 +64,8 @@ npm run human -- show                        # stands in for the UI: create-idea
 npm run package                              # zip to upload in MCP Express
 ```
 
-On MCP Express the database defaults to `/data/content-writer/content.sqlite` (persistent). Locally set `DB_PATH`.
+The database file is `DB_PATH` (default `/app/data/content-writer/content.sqlite`; the folder is created if possible).
+If it can't be opened, tools fail with an error naming the path, and the server keeps running.
 Optional env: `MAX_ACTIVE_TASKS` (default 1), `TASK_LEASE_MINUTES` (default 120).
 
 Code: `src/db.ts` (schema, checked status changes), `src/workflow.ts` (queue), `src/tools/`.

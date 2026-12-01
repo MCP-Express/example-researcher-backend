@@ -120,8 +120,8 @@ CREATE TABLE event (                   -- append-only history
 );
 ```
 
-Storage: built-in `node:sqlite`, file at `/data/content-writer/content.sqlite` (the persistent folder on MCP Express;
-override with `DB_PATH` locally).
+Storage: built-in `node:sqlite`, file at `/app/data/content-writer/content.sqlite` (the persistent folder on MCP Express;
+override with `DB_PATH`; if the file can't be opened, tool calls fail with a message naming the path while the server stays up).
 
 ## Configuration (env, all optional)
 
@@ -129,11 +129,11 @@ override with `DB_PATH` locally).
 | ------------------- | ------- | ---------------------------------------------------- |
 | `MAX_ACTIVE_TASKS`  | `1`     | Tasks in progress at once, for the whole team.        |
 | `TASK_LEASE_MINUTES`| `120`   | After this, an unfinished in-progress task is released. |
-| `DB_PATH`           | `/data/content-writer/content.sqlite` | Database file.          |
+| `DB_PATH`           | `/app/data/content-writer/content.sqlite` | Database file.          |
 
 ## Decided
 
-- The SQLite file lives in `/data/content-writer/` and persists; Node 22.5+ is available.
+- The SQLite file lives in `/app/data/content-writer/` and persists; Node 22.5+ is available.
 - The UI is an MCP Express Page that opens the same SQLite file directly.
 - One content repo; the writer agent already knows how to write into it and only needs the approved slug.
 
