@@ -2,7 +2,6 @@
 export { logNewReference } from "./tools/log-new-reference.js";
 export { createIdea } from "./tools/create-idea.js";
 export { search } from "./tools/search.js";
-export { linkReference } from "./tools/link-reference.js";
 export { getDocument } from "./tools/get-document.js";
 export { updateDocument } from "./tools/update-document.js";
 export { getTaskTool } from "./tools/get-task.js";
