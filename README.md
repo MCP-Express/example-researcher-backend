@@ -4,7 +4,7 @@ A human-in-the-loop content pipeline. AI agents do the research and writing on a
 decides at every gate. Flow control is handled by an MCP server, so agents can only do the steps meant
 for them and can never approve their own work.
 
-> **Status: implemented, not yet deployed.** The seven tools are built and tested
+> **Status: implemented, not yet deployed.** The eight tools are built and tested
 > locally. See [DESIGN.md](DESIGN.md) for tools, data model and rules. The human UI (Pages) is next.
 
 ## General
