@@ -4,7 +4,7 @@ A human-in-the-loop content pipeline. AI agents do the research and writing on a
 decides at every gate. Flow control is handled by an MCP server, so agents can only do the steps meant
 for them and can never approve their own work.
 
-> **Status: implemented, not yet deployed.** The six tools and three agent skills are built and tested
+> **Status: implemented, not yet deployed.** The six tools are built and tested
 > locally. See [DESIGN.md](DESIGN.md) for tools, data model and rules. The human UI (Pages) is next.
 
 ## General
@@ -65,4 +65,4 @@ npm run package                              # zip to upload in MCP Express
 On MCP Express the database defaults to `/data/content-writer/content.sqlite` (persistent). Locally set `DB_PATH`.
 Optional env: `MAX_ACTIVE_TASKS` (default 1), `TASK_LEASE_MINUTES` (default 120).
 
-Code: `src/db.ts` (schema, checked status changes), `src/workflow.ts` (queue), `src/tools/`, `src/skills/`.
+Code: `src/db.ts` (schema, checked status changes), `src/workflow.ts` (queue), `src/tools/`.
