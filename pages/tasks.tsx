@@ -246,6 +246,7 @@ const CSS = `
 .opt { flex-direction: row; align-items: flex-start; gap: 8px; font-weight: 400; }
 .opt input { margin-top: 3px; }
 .hint { font-size: .8125rem; color: var(--mx-muted); }
+.url-box { display: block; user-select: all; cursor: text; overflow-wrap: anywhere; background: var(--mx-bg); border: 1px solid var(--mx-border); border-radius: var(--mx-radius); padding: 6px 10px; }
 .banner { display: flex; align-items: center; gap: 12px; border: 1px solid #15803d; color: #15803d; border-radius: var(--mx-radius); padding: 8px 12px; }
 .banner span { flex: 1; }
 .backdrop { position: fixed; inset: 0; background: rgba(24, 24, 27, .45); display: flex; align-items: stretch; justify-content: center; padding: 16px; z-index: 10; }
@@ -380,6 +381,15 @@ function ReviewPanel({ idea, onChanged }: { idea: Idea; onChanged: (msg: string)
       ) : (
         <div className='section'>
           <h3>Approve the PR</h3>
+          {idea.pr_url ? (
+            <div className='stack' style={{ gap: 4 }}>
+              <span style={{ fontWeight: 500 }}>Pull request</span>
+              <code className='url-box'>{idea.pr_url}</code>
+              <span className='hint'>Click to select, then copy and open it in your browser.</span>
+            </div>
+          ) : (
+            <p className='muted'>No PR link was recorded for this idea.</p>
+          )}
           <div className='row'>
             <button
               type='button'
@@ -519,7 +529,7 @@ function IdeaDialog({
                   .map(([k, v]) => (
                     <Fragment key={k}>
                       <dt>{k}</dt>
-                      <dd>{v}</dd>
+                      <dd>{k === 'Pull request' ? <code className='url-box'>{v}</code> : v}</dd>
                     </Fragment>
                   ))}
               </dl>
