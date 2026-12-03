@@ -4,8 +4,6 @@ import { useMutation, useQuery } from '@mcpexpress/page'
 // The connector this page queries, by its name on the Connectors page.
 const DB = 'content_tasks_db_local'
 const PAGE_SIZE = 25
-// The status a reference gets when it is marked as read. 'new' means unread.
-const READ_STATUS = 'reviewed'
 // Separators inside group_concat (ASCII unit/record separators, never typed by people).
 const SEP = '\u001f'
 const SUB_SEP = '\u001e'
@@ -41,10 +39,13 @@ type IdeaForm = { title: string; direction: string; createdBy: string; markAsRea
 
 // ---------------------------------------------------------------------------
 // SQL
+// reviewed_at decides read or unread. status is only 'new' or 'dismissed'; dismissed
+// references are neither, and show under All.
 // $1 = tab ('all' | 'unread' | 'read'), $2 = search pattern for LIKE, $3 = label ('' = any)
 
 const WHERE = `
-  where ($1 = 'all' or ($1 = 'unread' and r.status = 'new') or ($1 = 'read' and r.status <> 'new'))
+  where ($1 = 'all' or ($1 = 'unread' and r.status = 'new' and r.reviewed_at is null)
+         or ($1 = 'read' and r.status = 'new' and r.reviewed_at is not null))
     and (r.title like $2 escape '\\'
          or coalesce(r.url, '') like $2 escape '\\'
          or coalesce(r.note, '') like $2 escape '\\')
@@ -61,13 +62,15 @@ const LIST_SQL = `
            where ir.reference_id = r.id) as ideas
     from reference r
   ${WHERE}
-   order by (r.status = 'new') desc, r.created_at desc, r.id desc
+   order by (r.status = 'new' and r.reviewed_at is null) desc, r.created_at desc, r.id desc
    limit $4 offset $5`
 
 const COUNT_SQL = `select count(*) as n from reference r ${WHERE}`
 
 const STATS_SQL = `
-  select count(*) as total, coalesce(sum(status = 'new'), 0) as unread
+  select count(*) as total,
+         coalesce(sum(status = 'new' and reviewed_at is null), 0) as unread,
+         coalesce(sum(status = 'new' and reviewed_at is not null), 0) as read
     from reference`
 
 const LABELS_SQL = `
@@ -113,18 +116,18 @@ const LINK_REFS_SQL = `
   insert or ignore into idea_reference (idea_id, reference_id)
   select $1, value from json_each($2)`
 
-// $1 = JSON array of reference ids, $2 = the read status
+// $1 = JSON array of reference ids
 const MARK_READ_SQL = `
   update reference
-     set status = $2, reviewed_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
-   where status = 'new'
+     set reviewed_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+   where reviewed_at is null
      and id in (select value from json_each($1))`
 
 // $1 = JSON array of reference ids
 const MARK_UNREAD_SQL = `
   update reference
-     set status = 'new', reviewed_at = null
-   where status <> 'new'
+     set reviewed_at = null
+   where reviewed_at is not null
      and id in (select value from json_each($1))`
 
 // $1 = JSON array of reference ids, $2 = label
@@ -204,10 +207,9 @@ function humanize(status: string) {
   return s.charAt(0).toUpperCase() + s.slice(1)
 }
 
-function statusText(status: string) {
-  if (status === 'new') return 'Unread'
-  if (status === READ_STATUS) return 'Read'
-  return humanize(status)
+function readState(r: Reference): 'unread' | 'read' | 'dismissed' {
+  if (r.status === 'dismissed') return 'dismissed'
+  return r.reviewed_at ? 'read' : 'unread'
 }
 
 function splitLabels(v: string | null): string[] {
@@ -396,6 +398,7 @@ export default function Page() {
   const statsRow = stats.rows[0]
   const allTotal = statsRow ? Number(statsRow.total) || 0 : null
   const unreadTotal = statsRow ? Number(statsRow.unread) || 0 : null
+  const readTotal = statsRow ? Number(statsRow.read) || 0 : null
 
   // If a change empties the last page, step back to the new last page.
   useEffect(() => {
@@ -405,8 +408,8 @@ export default function Page() {
   const pageIds = rows.map(r => String(r.id))
   const selectedRows = rows.filter(r => selected.has(String(r.id)))
   const selectedIds = selectedRows.map(r => String(r.id))
-  const selUnread = selectedRows.filter(r => r.status === 'new').map(r => String(r.id))
-  const selRead = selectedRows.filter(r => r.status !== 'new').map(r => String(r.id))
+  const selUnread = selectedRows.filter(r => readState(r) === 'unread').map(r => String(r.id))
+  const selRead = selectedRows.filter(r => readState(r) === 'read').map(r => String(r.id))
   const allSelected = pageIds.length > 0 && pageIds.every(id => selected.has(id))
   const someSelected = pageIds.some(id => selected.has(id))
   const writing =
@@ -501,7 +504,7 @@ export default function Page() {
   async function setRead(ids: string[], read: boolean) {
     const done = await runWrite(
       ids,
-      () => (read ? markRead.run([idsJson(ids), READ_STATUS]) : markUnread.run([idsJson(ids)])),
+      () => (read ? markRead.run([idsJson(ids)]) : markUnread.run([idsJson(ids)])),
       `Marked ${plural(ids.length, 'reference', 'references')} as ${read ? 'read' : 'unread'}.`
     )
     if (done) {
@@ -602,7 +605,7 @@ export default function Page() {
         setComposer(c => (c ? { ...c, createdId: created } : c))
       }
       await linkRefs.run([ideaId, json])
-      if (form.markAsRead) await markRead.run([json, READ_STATUS])
+      if (form.markAsRead) await markRead.run([json])
 
       setNotice({
         kind: 'ok',
@@ -698,9 +701,7 @@ export default function Page() {
           </button>
           <button type='button' aria-pressed={tab === 'read'} onClick={() => changeTab('read')}>
             Read
-            {allTotal != null && unreadTotal != null ? (
-              <span className='count'>{nf.format(allTotal - unreadTotal)}</span>
-            ) : null}
+            {readTotal != null ? <span className='count'>{nf.format(readTotal)}</span> : null}
           </button>
         </div>
 
@@ -1079,7 +1080,8 @@ function RefRow(props: {
     onUseForIdea,
   } = props
   const id = String(r.id)
-  const unread = r.status === 'new'
+  const state = readState(r)
+  const unread = state === 'unread'
   const title = r.title || 'Untitled'
   const url = r.url ? String(r.url) : ''
   const href = url ? safeHref(url) : null
@@ -1233,13 +1235,15 @@ function RefRow(props: {
       </td>
 
       <td className='status-cell'>
-        <div className='status'>{statusText(r.status)}</div>
-        {!unread && reviewed ? (
+        <div className='status'>{humanize(state)}</div>
+        {state === 'read' && reviewed ? (
           <div className='muted small' title={absolute(reviewed)}>{relative(reviewed)}</div>
         ) : null}
-        <button type='button' className='secondary' disabled={busy} onClick={() => onSetRead([id], unread)}>
-          {busy ? 'Saving…' : unread ? 'Mark as read' : 'Mark as unread'}
-        </button>
+        {state !== 'dismissed' ? (
+          <button type='button' className='secondary' disabled={busy} onClick={() => onSetRead([id], unread)}>
+            {busy ? 'Saving…' : unread ? 'Mark as read' : 'Mark as unread'}
+          </button>
+        ) : null}
       </td>
     </tr>
   )
