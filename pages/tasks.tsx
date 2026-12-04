@@ -340,7 +340,7 @@ function ReviewPanel({ idea, onChanged }: { idea: Idea; onChanged: (msg: string)
               ))}
               <label className='opt'>
                 <input type='radio' name={`angle-${idea.id}`} checked={pick === 'other'} onChange={() => setPick('other')} />
-                <span>Write my own</span>
+                <span>Others (type my own angle)</span>
               </label>
               {pick === 'other' ? (
                 <input
