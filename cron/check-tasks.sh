@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
-# Asks the blog-tracker MCP server for work and opens a Hermes kanban ticket for it.
+# Pre-run script for a Hermes cron job: asks the blog-tracker MCP server for work for one role,
+# and wakes the profile's agent only when a task has just been started.
 # Needs bash, curl and jq.
 #
-# NOTE: get_task is not read-only. If a task is waiting, calling it starts (claims) that task.
+# NOTE: get_task is not read-only. If a task is waiting, calling it starts (claims) that task,
+# also when you run this script by hand.
 #
 # Settings come from check-tasks.env next to this script (or the environment):
-#   MCP_TOKEN   required, the bearer token
-#   MCP_URL     optional, defaults to the sandbox server
-#   HERMES_BIN  optional, full path to hermes
-#   HERMES_BOARD  optional, kanban board for the tickets, defaults to mcp-marketing
+#   ROLE       required, researcher or writer
+#   MCP_TOKEN  required, the bearer token
+#   MCP_URL    optional, defaults to the sandbox server
 #
-# Made for a Hermes script-only cron job: it prints nothing unless a ticket was created,
-# and exits non-zero when something failed.
+# Output, read by Hermes:
+#   nothing to do  {"wakeAgent": false}
+#   new task       the task as JSON, then {"wakeAgent": true}
+# On failure it exits non-zero with the reason. Hermes still wakes the agent in that case.
 
 set -uo pipefail
 
@@ -25,15 +28,14 @@ if [[ -f "$DIR/check-tasks.env" ]]; then
 fi
 
 MCP_URL=${MCP_URL:-https://sandbox.mcp-express.com/blog-tracker/mcp}
-HERMES_BIN=${HERMES_BIN:-hermes}
-HERMES_BOARD=${HERMES_BOARD:-mcp-marketing}
 
+# Written to stdout, which is what Hermes passes on to the agent.
 fail() {
-  echo "check-tasks: $*" >&2
+  echo "check-tasks: $*"
   return 1
 }
 
-# Prints the get_task result for a role as JSON.
+# Prints the get_task result for a role as JSON, or the reason it failed.
 get_task() {
   local role=$1 request response reply payload
   request=$(jq -cn --arg role "$role" \
@@ -65,62 +67,21 @@ get_task() {
   printf '%s\n' "$payload"
 }
 
-check() {
-  local role=$1 agent=$2
-  local state="$DIR/.check-tasks-$role.state"
-  local task current title body output
-  local saved_task="" key="" created=""
-
-  task=$(get_task "$role") || return 1
-
-  if ! jq -e '.idea' >/dev/null <<<"$task"; then
-    rm -f "$state"
-    return 0
-  fi
-
-  current=$(jq -r '"\(.idea.id):\(.phase)"' <<<"$task")
-  [[ -f $state ]] && read -r saved_task key created <"$state"
-
-  # A fresh claim, or a task we have not seen (e.g. someone else claimed it), needs a new ticket.
-  if [[ $(jq -r '.fresh' <<<"$task") == true || $saved_task != "$current" ]]; then
-    key="blog-tracker-$current-$(date +%s)"
-    created=no
-    # Saved before creating, so a failed attempt is retried next run with the same key.
-    echo "$current $key $created" >"$state" || { fail "$role: cannot write $state"; return 1; }
-  fi
-
-  [[ $created == yes ]] && return 0
-
-  title=$(jq -r '"\(if .phase == "research" then "Research" else "Write" end): \(.idea.title) (idea #\(.idea.id))"' <<<"$task")
-  body=$(jq -r --arg role "$role" '
-    [ "Idea #\(.idea.id): \(.idea.title)",
-      "Direction: \(.idea.direction)",
-      (.idea.angle // empty | "Angle: \(.)"),
-      (.idea.slug // empty | "Slug: \(.)"),
-      (.idea.pr_url // empty | "Pull request: \(.)"),
-      "Open feedback comments: \(.open_feedback | length)",
-      "",
-      "Start by calling the blog-tracker get_task tool with role \"\($role)\" to load the full task.",
-      .next
-    ] | join("\n")' <<<"$task")
-
-  output=$("$HERMES_BIN" kanban --board "$HERMES_BOARD" create "$title" \
-    --assignee "$agent" \
-    --body "$body" \
-    --idempotency-key "$key" \
-    --json) || { fail "$role: hermes kanban create failed. $output"; return 1; }
-
-  echo "$current $key yes" >"$state" || { fail "$role: cannot write $state"; return 1; }
-  echo "Created a ticket for $agent: $title"
-}
-
+case ${ROLE:-} in
+  researcher | writer) ;;
+  *) fail "ROLE must be researcher or writer. Set it in $DIR/check-tasks.env"; exit 1 ;;
+esac
 [[ -n ${MCP_TOKEN:-} ]] || { fail "MCP_TOKEN is not set. Put it in $DIR/check-tasks.env"; exit 1; }
-for tool in curl jq "$HERMES_BIN"; do
-  # Checked before get_task, so a task is never claimed when no ticket can be made.
+for tool in curl jq; do
   command -v "$tool" >/dev/null || { fail "$tool was not found"; exit 1; }
 done
 
-status=0
-check researcher einstein || status=1
-check writer bhanubhakta || status=1
-exit "$status"
+task=$(get_task "$ROLE") || { printf '%s\n' "$task"; exit 1; }
+
+# A task that is not fresh already has an agent on it.
+if jq -e '.idea and .fresh == true' >/dev/null <<<"$task"; then
+  printf '%s\n' "$task"
+  echo '{"wakeAgent": true}'
+else
+  echo '{"wakeAgent": false}'
+fi

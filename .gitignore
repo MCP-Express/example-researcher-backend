@@ -7,5 +7,4 @@ node_modules/
 data/
 
 # cron runtime files
-cron/.check-tasks-*.state
 cron/*.env
