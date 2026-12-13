@@ -33,8 +33,8 @@ People decide which ideas are worth pursuing.
 
 The system ends at the first draft. Finalizing and publishing are done by hand, outside it.
 
-This replaces the earlier idea of a fully automated blogging system. The current code still follows that idea and will
-be redone.
+This replaces the earlier idea of a fully automated blogging system. The MCP server follows this document; the UI and
+the first draft are still to come.
 
 ## Data objects
 
@@ -150,7 +150,8 @@ References are part of a research entry, not entries of their own.
 Rules:
 
 - The tool description lists the required fields for each type, and a call that misses one gets a clear error.
-- A new idea starts as `open`. Creating its research marks it `research_ready`.
+- A new idea starts as `open`. Creating its research marks it `research_ready`, as does updating the research of an idea
+  that was marked `needs_research` again.
 - `update_entry` cannot change `type` or the added date, or set an idea to `needs_research` or `rejected`. People make
   those decisions.
 - A list, such as references or an idea's signals, is replaced as a whole. To add an item, send the existing ones too.
