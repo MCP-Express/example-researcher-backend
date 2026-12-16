@@ -14,7 +14,7 @@ const NOW = `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
 const field = (name: string) => `json_extract(e.fields, '$.${name}')`
 
 // ?1 search text, ?2 content type ('' for all), ?3 1 to show only pieces without "why it matters",
-// ?4 'read', 'unread' or '' for both.
+// ?4 1 to show only unread pieces.
 // instr() treats % and _ as ordinary characters.
 const WHERE = `
   e.type = 'content'
@@ -23,7 +23,7 @@ const WHERE = `
                               coalesce(${field('url')}, '')), lower(?1)) > 0)
   and (?2 = '' or ${field('content_type')} = ?2)
   and (?3 = 0 or coalesce(${field('why_it_matters')}, '') = '')
-  and (?4 = '' or (?4 = 'read') = (r.entry_id is not null))`
+  and (?4 = 0 or r.entry_id is null)`
 
 const FROM = `from entry e left join entry_read r on r.entry_id = e.id`
 
@@ -446,6 +446,7 @@ body { padding: 0; }
 .content .side-head input[type='search'] { width: 100%; }
 .content .tabs { display: flex; flex-wrap: wrap; gap: 4px; }
 .content .tabs button { padding: 3px 6px; font-size: .75rem; }
+.content .checks { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .content .check { flex-direction: row; align-items: center; gap: 6px; font-weight: 400; font-size: .8125rem; }
 .content .list { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 0; list-style: none; }
 .content .list li { position: relative; border-bottom: 1px solid var(--mx-border); }
@@ -483,12 +484,6 @@ body { padding: 0; }
 .content .content-form p { margin: 0; }
 `
 
-const READ_TABS = [
-  { value: '', label: 'All' },
-  { value: 'unread', label: 'Unread' },
-  { value: 'read', label: 'Read' },
-]
-
 const TABS = [
   { value: '', label: 'All' },
   { value: 'competitor', label: 'Competitor' },
@@ -500,7 +495,7 @@ export default function Page() {
   const [term, setTerm] = useState('')
   const [type, setType] = useState('')
   const [missing, setMissing] = useState(false)
-  const [readFilter, setReadFilter] = useState('')
+  const [unreadOnly, setUnreadOnly] = useState(false)
   const [limit, setLimit] = useState(PAGE_SIZE)
   const [openId, setOpenId] = useState<number | null>(null)
   const [adding, setAdding] = useState(false)
@@ -519,7 +514,7 @@ export default function Page() {
     return () => clearTimeout(timer)
   }, [search])
 
-  const filters = [term, type, missing ? 1 : 0, readFilter]
+  const filters = [term, type, missing ? 1 : 0, unreadOnly ? 1 : 0]
   const list = useQuery(DB, LIST_SQL, [...filters, limit])
   const count = useQuery(DB, COUNT_SQL, filters)
   // Loaded by id, so the open piece stays put when a filter hides it from the list.
@@ -584,7 +579,7 @@ export default function Page() {
     setTerm('')
     setType('')
     setMissing(false)
-    setReadFilter('')
+    setUnreadOnly(false)
     setLimit(PAGE_SIZE)
   }
 
@@ -629,7 +624,7 @@ export default function Page() {
   }
 
   const error = list.error || count.error || one.error
-  const filtered = term !== '' || type !== '' || missing || readFilter !== ''
+  const filtered = term !== '' || type !== '' || missing || unreadOnly
 
   return (
     <div className='content'>
@@ -663,23 +658,16 @@ export default function Page() {
               </button>
             ))}
           </div>
-          <div className='tabs' role='group' aria-label='Read status'>
-            {READ_TABS.map(t => (
-              <button
-                key={t.value}
-                type='button'
-                className={t.value === readFilter ? undefined : 'secondary'}
-                aria-pressed={t.value === readFilter}
-                onClick={() => { setReadFilter(t.value); setLimit(PAGE_SIZE) }}
-              >
-                {t.label}
-              </button>
-            ))}
+          <div className='checks'>
+            <label className='check'>
+              <input type='checkbox' checked={unreadOnly} onChange={(e: any) => { setUnreadOnly(e.target.checked); setLimit(PAGE_SIZE) }} />
+              Unread only
+            </label>
+            <label className='check'>
+              <input type='checkbox' checked={missing} onChange={(e: any) => { setMissing(e.target.checked); setLimit(PAGE_SIZE) }} />
+              Missing why it matters
+            </label>
           </div>
-          <label className='check'>
-            <input type='checkbox' checked={missing} onChange={(e: any) => { setMissing(e.target.checked); setLimit(PAGE_SIZE) }} />
-            Missing why it matters
-          </label>
         </div>
 
         {!data ? (
