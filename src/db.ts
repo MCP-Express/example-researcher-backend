@@ -17,6 +17,16 @@ CREATE TABLE IF NOT EXISTS entry (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS entry_content_url ON entry (json_extract(fields, '$.url')) WHERE type = 'content';
 CREATE UNIQUE INDEX IF NOT EXISTS entry_research_idea ON entry (json_extract(fields, '$.idea_id')) WHERE type = 'research';
+-- Read marks for the content page. UI only: kept out of \`entry\` so the MCP tools never see them.
+CREATE TABLE IF NOT EXISTS entry_read (
+  entry_id INTEGER PRIMARY KEY,
+  read_at TEXT NOT NULL
+);
+-- SQLite can reuse a deleted id, so a mark must not outlive its entry.
+CREATE TRIGGER IF NOT EXISTS entry_read_cleanup AFTER DELETE ON entry
+BEGIN
+  DELETE FROM entry_read WHERE entry_id = OLD.id;
+END;
 `;
 
 export const dbPath = () => process.env.DB_PATH || "/data/content-base/content.sqlite";

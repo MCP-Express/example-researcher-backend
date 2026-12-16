@@ -16,9 +16,9 @@ You are helping me build one screen ("page") in MCP Express, a self-hosted tool.
 
 If something I ask for isn't possible within the limits below, say so plainly and offer the closest thing that is.
 
-# The page: "Reading Radar List"
+# The page: "Trends"
 
-It queries the connector **content_tasks_db_local** (its schema is at the end). I also have these connectors, which the page can query the same way by name: **orders_db**. Their schemas aren't included.
+It queries the connector **local_contents_db** (its schema is at the end). I also have these connectors, which the page can query the same way by name: **content_tasks_db_local**, **local_drawings_sqlite**, **orders_db**. Their schemas aren't included.
 
 This page is allowed to write: INSERT, UPDATE, DELETE and DDL change the SQLite file directly. Treat writes with care: confirm destructive actions, and never run DDL (create, alter, drop) unless I explicitly ask for it.
 
@@ -52,14 +52,14 @@ import { query, useQuery, useMutation, listConnectors, QueryError } from '@mcpex
 // Runs when the component mounts, and again whenever the connector, SQL or params change.
 // { enabled: false } holds it back, e.g. until a filter has a value.
 const { rows, data, loading, error, refetch } =
-  useQuery('content_tasks_db_local', 'select id, name from customers where name like $1 limit 50', [`%${search}%`])
+  useQuery('local_contents_db', 'select id, name from customers where name like $1 limit 50', [`%${search}%`])
 
 // Runs only when you call run(params), e.g. from a button. Resolves to the result.
-const save = useMutation('content_tasks_db_local', 'update customers set name = $1 where id = $2')
+const save = useMutation('local_contents_db', 'update customers set name = $1 where id = $2')
 await save.run([name, id])   // save.loading, save.error, save.data
 
 // A query anywhere, e.g. in an event handler. Resolves to the result; rejects with QueryError.
-const result = await query('content_tasks_db_local', 'select count(*) as total from customers')
+const result = await query('local_contents_db', 'select count(*) as total from customers')
 
 // The connectors this page can query: [{ name, kind }].
 const connectors = await listConnectors()
@@ -140,89 +140,18 @@ The goal is a calm, fast, readable working screen for real data, the kind that t
 - Real elements: `<button>` for actions, `<table>` with `<th scope="col">` for tabular data, a `<label>` for every input, headings in order (one `<h1>`).
 - Visible focus states (the base styles have one; don't remove it), text contrast of at least 4.5:1, and color never as the only signal (pair it with text or an icon).
 
-# The database behind "content_tasks_db_local"
+# The database behind "local_contents_db"
 
 SQLite, a single database file. The column types are the declared ones: SQLite lets a column hold values of any type, so don't rely on them alone. Use these names exactly, and SQLite's SQL: `like` (case-insensitive for ASCII letters) instead of `ilike`, `||` to join strings, `date()`, `datetime()` and `strftime()` for dates, and the `json_*` functions for JSON text. There are no schemas, enum types or `::` casts (use `cast(x as integer)`).
 
-### document (table, row count unknown)
+### entry (table, row count unknown)
 - id: INTEGER (nullable)
-- idea_id: INTEGER (not null)
-- kind: TEXT (not null)
-- title: TEXT (not null)
-- url: TEXT (nullable)
-- mime_type: TEXT (not null, default 'text/markdown')
-- content: TEXT (nullable)
-- blob: BLOB (nullable)
-- created_by: TEXT (not null)
-- created_at: TEXT (not null)
-- updated_at: TEXT (nullable)
-- PRIMARY KEY (id)
-- FOREIGN KEY (idea_id) REFERENCES idea(id)
-
-### event (table, row count unknown)
-- id: INTEGER (nullable)
-- entity: TEXT (not null)
-- entity_id: INTEGER (not null)
 - type: TEXT (not null)
-- actor: TEXT (not null)
-- data: TEXT (nullable)
-- created_at: TEXT (not null)
-- PRIMARY KEY (id)
-
-### feedback (table, row count unknown)
-- id: INTEGER (nullable)
-- idea_id: INTEGER (not null)
-- stage: TEXT (not null)
-- body: TEXT (not null)
-- author: TEXT (not null)
-- resolved_at: TEXT (nullable)
-- reply: TEXT (nullable)
-- created_at: TEXT (not null)
-- PRIMARY KEY (id)
-- FOREIGN KEY (idea_id) REFERENCES idea(id)
-
-### idea (table, row count unknown)
-- id: INTEGER (nullable)
-- title: TEXT (not null)
-- direction: TEXT (not null)
-- status: TEXT (not null, default 'research_todo')
-- proposed_angles: TEXT (nullable)
-- angle: TEXT (nullable)
-- slug: TEXT (nullable)
-- pr_url: TEXT (nullable)
-- revision: INTEGER (not null, default 0)
-- claimed_by: TEXT (nullable)
-- started_at: TEXT (nullable)
-- lease_expires_at: TEXT (nullable)
-- created_by: TEXT (not null)
-- created_at: TEXT (not null)
+- fields: TEXT (not null)
+- status: TEXT (nullable)
+- added_by: TEXT (nullable)
+- added_at: TEXT (not null)
 - updated_at: TEXT (not null)
 - PRIMARY KEY (id)
-- UNIQUE (slug)
-
-### idea_reference (table, row count unknown)
-- idea_id: INTEGER (not null)
-- reference_id: INTEGER (not null)
-- PRIMARY KEY (idea_id, reference_id)
-- FOREIGN KEY (reference_id) REFERENCES reference(id)
-- FOREIGN KEY (idea_id) REFERENCES idea(id)
-
-### reference (table, row count unknown)
-- id: INTEGER (nullable)
-- title: TEXT (not null)
-- url: TEXT (nullable)
-- note: TEXT (nullable)
-- status: TEXT (not null, default 'new')
-- reviewed_at: TEXT (nullable)
-- created_by: TEXT (not null)
-- created_at: TEXT (not null)
-- PRIMARY KEY (id)
-- UNIQUE (url)
-
-### reference_label (table, row count unknown)
-- reference_id: INTEGER (not null)
-- label: TEXT (not null)
-- PRIMARY KEY (reference_id, label)
-- FOREIGN KEY (reference_id) REFERENCES reference(id)
 
 Now, ask me what kind of page I want. Don't write code until I've answered and agreed to your plan.
