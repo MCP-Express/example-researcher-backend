@@ -31,6 +31,19 @@ Write it in markdown with these parts, and list what was used in \`references\`:
 - **What others cover and miss**
 - **Open questions**: anything unconfirmed, or that only a person can answer
 
+## Revising research
+
+A person can send research back. The idea is \`needs_research\` again and the research has a \`revision_note\` saying
+what to change.
+
+1. Read the idea with \`get_entry\`: it comes with the research and its \`revision_note\`.
+2. Address everything the note asks for. Keep what it does not question.
+3. Save with a single \`update_entry\` on the research entry, not \`create_entry\`, with the full \`summary\` and the full
+   \`references\` list. That save marks the idea \`research_ready\` and clears the note, so make it only when done.
+4. Say how you addressed the note. If part of it cannot be done, put that under open questions.
+
+Only people write \`revision_note\`.
+
 ## Updating
 
 1. Read the entry with \`get_entry\` first, including any edits made by a person.
@@ -48,7 +61,7 @@ export const workingWithEntries = defineSkill({
   name: "working-with-entries",
   description:
     "How to record signals, post ideas and research with create_entry and update_entry: which type to use, its " +
-    "required fields, the shape of a research summary and how to update safely. Use before adding or changing " +
+    "required fields, the shape of a research summary, how to revise research that was sent back and how to update safely. Use before adding or changing " +
     "an entry, e.g. 'log my Google Trends notes' or 'save this research'.",
   instructions,
 });

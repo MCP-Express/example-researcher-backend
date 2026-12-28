@@ -122,7 +122,12 @@ One per idea.
 | Idea         | Idea       | Yes       | The idea it belongs to |
 | Summary      | Text       | Yes       | Our research, in full, including the figures and quotes that matter |
 | References   | References | No        | What was used in the research |
+| Revision note | Text      | No        | What a person wants changed when they send the research back |
 | Updated date | Date       | Automatic | When it was last changed |
+
+A person can send finished research back by writing a revision note and marking the idea `needs_research` again. The
+researcher updates the same research, which marks the idea `research_ready` and clears the note. There is one note at
+a time and no history of earlier notes or versions.
 
 ### Reference
 
@@ -154,6 +159,7 @@ Rules:
   that was marked `needs_research` again.
 - `update_entry` cannot change `type` or the added date, or set an idea to `needs_research` or `rejected`. People make
   those decisions.
+- No tool writes a revision note. Like the decision to send research back, it comes from a person.
 - A list, such as references or an idea's signals, is replaced as a whole. To add an item, send the existing ones too.
 - No tool deletes anything.
 
@@ -185,6 +191,11 @@ Fill in only what is known. Ask for a missing required field instead of guessing
 - **Open questions**: anything unconfirmed, or that only a person can answer
 
 List what was used as references.
+
+**Revising**
+
+Research that was sent back has a revision note. Address it, keep what it does not question, and save it in one update
+with the full summary and references.
 
 **Updating**
 

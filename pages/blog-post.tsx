@@ -64,6 +64,7 @@ const RESEARCH_SQL = `
   select id,
          json_extract(fields, '$.summary') as summary,
          json_extract(fields, '$.references') as refs,
+         json_extract(fields, '$.revision_note') as revision_note,
          updated_at
     from entry
    where type = 'research' and json_extract(fields, '$.idea_id') = ?1`
@@ -81,6 +82,10 @@ const UPDATE_SQL = `
 const STATUS_SQL = `
   update entry set status = ?1, updated_at = ${NOW}
    where id = ?2 and type = 'idea' and status = ?3`
+
+const REVISION_SQL = `
+  update entry set fields = json_set(fields, '$.revision_note', ?1), updated_at = ${NOW}
+   where type = 'research' and json_extract(fields, '$.idea_id') = ?2`
 
 const EXISTS_SQL = `select status from entry where id = ?1 and type = 'idea'`
 
@@ -425,6 +430,8 @@ function Details({
   const [note, setNote] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // The revision note being written, or null when that form is closed.
+  const [revision, setRevision] = useState<string | null>(null)
 
   const linked = (signals.rows ?? []) as Signal[]
   const found: any = research.rows?.[0]
@@ -442,6 +449,40 @@ function Details({
     stopEditing()
     setNote('Saved.')
     onChanged()
+  }
+
+  function openRevision() {
+    setNote(null)
+    setError(null)
+    setRevision(found?.revision_note ?? '')
+  }
+
+  function closeRevision() {
+    onDirty(false)
+    setRevision(null)
+  }
+
+  async function sendBack(e: any) {
+    e.preventDefault()
+    const text = (revision ?? '').trim()
+    if (!text) return setError('Say what needs to change.')
+    if (text.length > 5000) return setError('The revision note is longer than 5,000 characters.')
+    setBusy(true)
+    setError(null)
+    try {
+      // The note goes in first, so the researcher never sees the idea without it.
+      await query(DB, REVISION_SQL, [text, idea.id])
+      if (idea.status === 'research_ready') await query(DB, STATUS_SQL, ['needs_research', idea.id, idea.status])
+      const now = await query(DB, EXISTS_SQL, [idea.id])
+      onChanged()
+      research.refetch()
+      if (now.rows[0]?.status !== 'needs_research') throw new Error('Not sent: the status was changed elsewhere. Check it and try again.')
+      closeRevision()
+      setNote('Revision note saved. The idea is waiting for research.')
+    } catch (err: any) {
+      setError(err?.message ?? String(err))
+    }
+    setBusy(false)
   }
 
   async function changeStatus(to: Status) {
@@ -501,14 +542,34 @@ function Details({
             key={to}
             type='button'
             className={to === 'rejected' ? 'secondary reject' : to === 'needs_research' ? undefined : 'secondary'}
-            disabled={busy}
-            onClick={() => changeStatus(to)}
+            disabled={busy || revision !== null || (to === 'needs_research' && research.loading && !research.data)}
+            // Finished research goes back with a note that says why.
+            onClick={() => (idea.status === 'research_ready' && to === 'needs_research' && found ? openRevision() : changeStatus(to))}
           >
             {label}
           </button>
         ))}
-        <button type='button' className='secondary' disabled={busy} onClick={() => { setNote(null); onEdit() }}>Edit</button>
+        {idea.status === 'needs_research' && found ? (
+          <button type='button' className='secondary' disabled={busy || revision !== null} onClick={openRevision}>
+            {found.revision_note ? 'Change revision note' : 'Add revision note'}
+          </button>
+        ) : null}
+        <button type='button' className='secondary' disabled={busy || revision !== null} onClick={() => { setNote(null); onEdit() }}>Edit</button>
       </div>
+      {revision !== null ? (
+        <form className='idea-form' onSubmit={sendBack} noValidate>
+          <label>
+            What needs to change in the research? (markdown works)
+            <textarea value={revision} onChange={(e: any) => { setRevision(e.target.value); setError(null); onDirty(true) }} disabled={busy} autoFocus />
+          </label>
+          <div className='row'>
+            <button type='submit' disabled={busy}>
+              {busy ? 'Saving…' : idea.status === 'research_ready' ? 'Send back for revision' : 'Save note'}
+            </button>
+            <button type='button' className='secondary' disabled={busy} onClick={() => { closeRevision(); setError(null) }}>Cancel</button>
+          </div>
+        </form>
+      ) : null}
       {note ? <span className='saved' role='status'>{note}</span> : null}
       {error ? <span className='mx-error' role='alert'>{error}</span> : null}
 
@@ -537,6 +598,12 @@ function Details({
         ) : found ? (
           <div className='stack'>
             <span className='muted'>Updated {format(found.updated_at, timeFormat)}</span>
+            {found.revision_note ? (
+              <div className='revision'>
+                <strong>Revision requested</strong>
+                <Markdown text={found.revision_note} />
+              </div>
+            ) : null}
             <Markdown text={found.summary ?? ''} />
             {references.length ? (
               <ul className='plain'>
@@ -610,6 +677,7 @@ body { padding: 0; }
 .ideas-page .plain li { padding: 8px 0; border-bottom: 1px solid var(--mx-border); }
 .ideas-page .signal { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; font-weight: 400; }
 .ideas-page .saved { color: #15803d; }
+.ideas-page .revision { border-left: 3px solid #f59e0b; padding: 4px 0 4px 12px; }
 .ideas-page .idea-form { max-width: 640px; }
 .ideas-page .idea-form textarea { min-height: 140px; }
 .ideas-page .idea-form p { margin: 0; }

@@ -14,7 +14,8 @@ export const updateEntry = defineTool({
   description:
     "Change some fields of an entry; fields you leave out keep their value. Send null to remove an optional field. " +
     "A list (references, signal_ids) is replaced as a whole, so read the entry with get_entry first and send the " +
-    "existing items too. The type and an idea's status cannot be changed, and research stays with its idea.",
+    "existing items too. The type and an idea's status cannot be changed, and research stays with its idea. " +
+    "Updating the research of a needs_research idea marks it research_ready and clears its revision_note.",
   input: z
     .strictObject(changes)
     .extend({
@@ -36,7 +37,10 @@ export const updateEntry = defineTool({
       if (entry.type === "research") {
         if (fields.idea_id !== entry.fields.idea_id) throw new Error("Research cannot be moved to another idea.");
         // Reworked research: the idea was marked needs_research again and is now done.
-        if (find(fields.idea_id)?.status === "needs_research") setStatus(fields.idea_id, "research_ready");
+        if (find(fields.idea_id)?.status === "needs_research") {
+          setStatus(fields.idea_id, "research_ready");
+          delete fields.revision_note; // handled, so it is not applied twice
+        }
       }
       save(id, fields, added_by === undefined ? entry.added_by : added_by);
       return { id, updated: [...sent.map(([name]) => name), ...(added_by === undefined ? [] : ["added_by"])] };

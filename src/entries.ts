@@ -63,7 +63,8 @@ const SCHEMAS = {
     source: F.source.optional(),
   }),
   idea: z.strictObject({ title: F.title, why: F.why, signal_ids: F.signal_ids.default([]) }),
-  research: z.strictObject({ idea_id: F.idea_id, summary: F.summary, references: F.references.default([]) }),
+  // revision_note is written by a person, so it is not in FIELDS and no tool accepts it.
+  research: z.strictObject({ idea_id: F.idea_id, summary: F.summary, references: F.references.default([]), revision_note: text().optional() }),
 } satisfies Record<Type, z.ZodType>;
 
 /** Same page, one spelling: lowercase host, no #fragment, no tracking params, no trailing slash. */
