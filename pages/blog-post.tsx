@@ -165,11 +165,94 @@ function SignalText({ signal, full }: { signal: Signal; full?: boolean }) {
   return (
     <span className='signal'>
       <span className='muted'>{SIGNAL_LABELS[signal.type] ?? signal.type} #{signal.id}</span>
-      <span title={full ? undefined : signal.text ?? undefined}>{full ? signal.text : shorten(signal.text, 160)}</span>
+      <span title={full ? undefined : plain(signal.text)}>{full ? plain(signal.text) : shorten(plain(signal.text), 160)}</span>
       {signal.link ? <code className='link'>{signal.link}</code> : null}
     </span>
   )
 }
+
+// ---------------------------------------------------------------------------
+// Markdown: headings, bold, italic, code, links, lists, quotes and tables.
+// Builds elements (never raw HTML). Pages can't open links, so a link shows its address.
+
+function inline(text: string): any[] {
+  const out: any[] = []
+  const re = /`([^`]+)`|\*\*(.+?)\*\*|\*([^*\s](?:[^*]*[^*\s])?)\*|\[([^\]]+)\]\(([^)\s]+)\)/g
+  let last = 0
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    if (m.index > last) out.push(text.slice(last, m.index))
+    const end = re.lastIndex
+    if (m[1] !== undefined) out.push(<code>{m[1]}</code>)
+    else if (m[2] !== undefined) out.push(<strong>{inline(m[2])}</strong>)
+    else if (m[3] !== undefined) out.push(<em>{inline(m[3])}</em>)
+    else out.push(<>{inline(m[4])} (<code className='link'>{m[5]}</code>)</>)
+    re.lastIndex = last = end
+  }
+  if (last < text.length) out.push(text.slice(last))
+  return out
+}
+
+const cells = (line: string) => line.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim())
+const isDivider = (line?: string) => !!line && line.includes('|') && /^[\s|:-]+$/.test(line) && line.includes('-')
+const BULLET = /^\s*[-*+]\s+/
+const NUMBER = /^\s*(\d+)[.)]\s+/
+const startsBlock = (line: string) => /^\s*(```|#{1,6}\s|>)/.test(line) || BULLET.test(line) || NUMBER.test(line)
+
+function Markdown({ text }: { text: string }) {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n')
+  const out: any[] = []
+  let i = 0
+  while (i < lines.length) {
+    const line = lines[i]
+    if (!line.trim()) {
+      i++
+    } else if (/^\s*```/.test(line)) {
+      const code: string[] = []
+      for (i++; i < lines.length && !/^\s*```/.test(lines[i]); i++) code.push(lines[i])
+      i++
+      out.push(<pre><code>{code.join('\n')}</code></pre>)
+    } else if (/^\s*#{1,6}\s/.test(line)) {
+      const m = line.match(/^\s*(#+)\s+(.*)$/)!
+      out.push(m[1].length <= 2 ? <h4>{inline(m[2])}</h4> : <h5>{inline(m[2])}</h5>)
+      i++
+    } else if (line.includes('|') && isDivider(lines[i + 1])) {
+      const head = cells(line)
+      const rows: string[][] = []
+      for (i += 2; i < lines.length && lines[i].includes('|'); i++) rows.push(cells(lines[i]))
+      out.push(
+        <div className='table'>
+          <table>
+            <thead><tr>{head.map(c => <th scope='col'>{inline(c)}</th>)}</tr></thead>
+            <tbody>{rows.map(r => <tr>{r.map(c => <td>{inline(c)}</td>)}</tr>)}</tbody>
+          </table>
+        </div>,
+      )
+    } else if (/^\s*>/.test(line)) {
+      const quote: string[] = []
+      for (; i < lines.length && /^\s*>/.test(lines[i]); i++) quote.push(lines[i].replace(/^\s*>\s?/, ''))
+      out.push(<blockquote>{inline(quote.join('\n'))}</blockquote>)
+    } else if (BULLET.test(line) || NUMBER.test(line)) {
+      const marker = BULLET.test(line) ? BULLET : NUMBER
+      const start = Number(line.match(NUMBER)?.[1] ?? 1)
+      const items: any[] = []
+      for (; i < lines.length && marker.test(lines[i]); i++) items.push(<li>{inline(lines[i].replace(marker, ''))}</li>)
+      out.push(marker === BULLET ? <ul>{items}</ul> : <ol start={start}>{items}</ol>)
+    } else {
+      const para = [line]
+      for (i++; i < lines.length && lines[i].trim() && !startsBlock(lines[i]) && !(lines[i].includes('|') && isDivider(lines[i + 1])); i++) para.push(lines[i])
+      out.push(<p>{inline(para.join('\n'))}</p>)
+    }
+  }
+  return <div className='md'>{out}</div>
+}
+
+/** Markdown as one plain line of text, for the list. */
+const plain = (text: string | null) =>
+  (text ?? '')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/^\s*(#{1,6}|>|[-*+]|\d+[.)])\s+/gm, '')
+    .replace(/(\*\*|`)/g, '')
+    .replace(/\s+/g, ' ')
 
 // ---------------------------------------------------------------------------
 // Choosing the signals behind an idea
@@ -300,7 +383,7 @@ function IdeaForm({
         <input type='text' value={draft.title} onChange={(e: any) => set('title', e.target.value)} disabled={busy} autoFocus />
       </label>
       <label>
-        Why it is worth writing
+        Why it is worth writing (markdown works)
         <textarea value={draft.why} onChange={(e: any) => set('why', e.target.value)} disabled={busy} />
       </label>
       <SignalPicker chosen={draft.signal_ids} onChange={ids => set('signal_ids', ids)} disabled={busy} />
@@ -431,7 +514,7 @@ function Details({
 
       <section>
         <h3>Why it is worth writing</h3>
-        <div className='full'>{idea.why || <span className='muted'>Not given.</span>}</div>
+        {idea.why ? <Markdown text={idea.why} /> : <span className='muted'>Not given.</span>}
       </section>
 
       <section>
@@ -454,7 +537,7 @@ function Details({
         ) : found ? (
           <div className='stack'>
             <span className='muted'>Updated {format(found.updated_at, timeFormat)}</span>
-            <div className='full'>{found.summary}</div>
+            <Markdown text={found.summary ?? ''} />
             {references.length ? (
               <ul className='plain'>
                 {references.map((r: any, i: number) => (
@@ -512,7 +595,16 @@ body { padding: 0; }
 .ideas-page .reject:not(:disabled) { color: var(--mx-danger); }
 .ideas-page h2 { margin: 0 0 4px; font-size: 1.25rem; overflow-wrap: anywhere; }
 .ideas-page h3 { margin: 0 0 4px; font-size: .75rem; text-transform: uppercase; letter-spacing: .04em; color: var(--mx-muted); }
-.ideas-page .full { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .9375rem; line-height: 1.65; }
+.ideas-page .md { font-size: .9375rem; line-height: 1.65; overflow-wrap: anywhere; }
+.ideas-page .md > * { margin: 0 0 12px; }
+.ideas-page .md > :last-child { margin-bottom: 0; }
+.ideas-page .md p, .ideas-page .md blockquote { white-space: pre-wrap; }
+.ideas-page .md h4 { font-size: 1.0625rem; margin-top: 20px; }
+.ideas-page .md h5 { font-size: .9375rem; margin-top: 16px; }
+.ideas-page .md > :first-child { margin-top: 0; }
+.ideas-page .md ul, .ideas-page .md ol { padding-left: 20px; }
+.ideas-page .md blockquote { padding-left: 12px; border-left: 2px solid var(--mx-border); color: var(--mx-muted); }
+.ideas-page .md .table { overflow-x: auto; }
 .ideas-page .link { user-select: all; overflow-wrap: anywhere; }
 .ideas-page .plain { list-style: none; margin: 0; padding: 0; }
 .ideas-page .plain li { padding: 8px 0; border-bottom: 1px solid var(--mx-border); }
