@@ -54,7 +54,7 @@ Only people write \`revision_note\`.
 ## Rules
 
 - Never make up a figure, quote or link. What cannot be confirmed goes under open questions.
-- Only people mark an idea \`needs_research\` or \`rejected\`. Ask them; no tool does it.
+- Only people mark an idea \`needs_research\`, \`written\` or \`rejected\`. Ask them; no tool does it.
 `;
 
 export const workingWithEntries = defineSkill({

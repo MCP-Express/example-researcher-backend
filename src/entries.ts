@@ -4,7 +4,7 @@ import { all, now, one, run } from "./db.js";
 
 export const TYPES = ["analytics", "content", "trend", "note", "idea", "research"] as const;
 export const SIGNAL_TYPES: readonly string[] = ["analytics", "content", "trend", "note"];
-export const STATUSES = ["open", "needs_research", "research_ready", "rejected"] as const;
+export const STATUSES = ["open", "needs_research", "research_ready", "written", "rejected"] as const;
 export type Type = (typeof TYPES)[number];
 export type Status = (typeof STATUSES)[number];
 export type Fields = Record<string, any>;

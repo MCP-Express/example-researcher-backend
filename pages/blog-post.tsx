@@ -92,7 +92,7 @@ const EXISTS_SQL = `select status from entry where id = ?1 and type = 'idea'`
 // ---------------------------------------------------------------------------
 // Types and helpers
 
-type Status = 'open' | 'needs_research' | 'research_ready' | 'rejected'
+type Status = 'open' | 'needs_research' | 'research_ready' | 'written' | 'rejected'
 
 type Idea = {
   id: number
@@ -113,6 +113,7 @@ const STATUS_LABELS: Record<Status, string> = {
   open: 'Open',
   needs_research: 'Needs research',
   research_ready: 'Research ready',
+  written: 'Written',
   rejected: 'Rejected',
 }
 
@@ -120,7 +121,12 @@ const STATUS_LABELS: Record<Status, string> = {
 const ACTIONS: Record<Status, { to: Status; label: string }[]> = {
   open: [{ to: 'needs_research', label: 'Send to research' }, { to: 'rejected', label: 'Reject' }],
   needs_research: [{ to: 'open', label: 'Move back to open' }, { to: 'rejected', label: 'Reject' }],
-  research_ready: [{ to: 'needs_research', label: 'Research again' }, { to: 'rejected', label: 'Reject' }],
+  research_ready: [
+    { to: 'written', label: 'Mark as written' },
+    { to: 'needs_research', label: 'Research again' },
+    { to: 'rejected', label: 'Reject' },
+  ],
+  written: [{ to: 'research_ready', label: 'Move back to research ready' }],
   rejected: [{ to: 'open', label: 'Reopen' }],
 }
 
@@ -541,7 +547,9 @@ function Details({
           <button
             key={to}
             type='button'
-            className={to === 'rejected' ? 'secondary reject' : to === 'needs_research' ? undefined : 'secondary'}
+            className={
+              to === 'rejected' ? 'secondary reject' : to === 'written' || (idea.status === 'open' && to === 'needs_research') ? undefined : 'secondary'
+            }
             disabled={busy || revision !== null || (to === 'needs_research' && research.loading && !research.data)}
             // Finished research goes back with a note that says why.
             onClick={() => (idea.status === 'research_ready' && to === 'needs_research' && found ? openRevision() : changeStatus(to))}
@@ -653,6 +661,7 @@ body { padding: 0; }
 .ideas-page .tag { font-size: .75rem; padding: 0 6px; border: 1px solid var(--mx-border); border-radius: 4px; background: var(--mx-bg); color: var(--mx-fg); }
 .ideas-page .tag.needs_research { color: #92400e; border-color: #fcd34d; }
 .ideas-page .tag.research_ready { color: #166534; border-color: #86efac; }
+.ideas-page .tag.written { color: var(--mx-accent-fg); background: var(--mx-accent); border-color: var(--mx-accent); }
 .ideas-page .tag.rejected { color: var(--mx-muted); }
 .ideas-page .side-foot { padding: 8px 12px; border-top: 1px solid var(--mx-border); font-size: .8125rem; justify-content: space-between; }
 .ideas-page .pad { padding: 12px; }

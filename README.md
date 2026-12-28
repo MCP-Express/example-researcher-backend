@@ -13,7 +13,7 @@ into **post ideas** and keep the **research** behind them. See [DESIGN.md](DESIG
 | Tool  | `get_entry`            | Reads one entry in full, with what is linked to it    |
 | Skill | `working-with-entries` | How to choose a type, write research and update safely |
 
-Only people mark an idea `needs_research` or `rejected`. No tool does that, and no tool deletes anything.
+Only people mark an idea `needs_research`, `written` or `rejected`. No tool does that, and no tool deletes anything.
 To send research back, a person also writes a revision note on it. No tool writes one.
 
 ## Develop

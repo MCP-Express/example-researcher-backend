@@ -102,7 +102,7 @@ Free text for anything else worth keeping.
 | Title        | Text    | Yes       | A working title |
 | Why          | Text    | Yes       | What makes it worth writing |
 | Signals      | Signals | No        | The ones behind it, of any type; a signal can support several ideas |
-| Status       | Choice  | Yes       | `open`, `needs_research`, `research_ready` or `rejected` |
+| Status       | Choice  | Yes       | `open`, `needs_research`, `research_ready`, `written` or `rejected` |
 | Added date   | Date    | Automatic | When the idea was added |
 | Added by     | Text    | No        | Who added it, if known |
 
@@ -111,6 +111,7 @@ Free text for anything else worth keeping.
 | `open`           | The idea is still being checked |
 | `needs_research` | The researcher can work on it |
 | `research_ready` | The researcher has finished |
+| `written`        | A person has written the post; they set this by hand on a `research_ready` idea |
 | `rejected`       | A person decided not to pursue it; it is kept so it is not proposed again |
 
 ### Research
@@ -157,8 +158,8 @@ Rules:
 - The tool description lists the required fields for each type, and a call that misses one gets a clear error.
 - A new idea starts as `open`. Creating its research marks it `research_ready`, as does updating the research of an idea
   that was marked `needs_research` again.
-- `update_entry` cannot change `type` or the added date, or set an idea to `needs_research` or `rejected`. People make
-  those decisions.
+- `update_entry` cannot change `type` or the added date, or set an idea to `needs_research`, `written` or `rejected`.
+  People make those decisions.
 - No tool writes a revision note. Like the decision to send research back, it comes from a person.
 - A list, such as references or an idea's signals, is replaced as a whole. To add an item, send the existing ones too.
 - No tool deletes anything.
