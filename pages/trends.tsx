@@ -126,6 +126,89 @@ function problem(d: Draft): string | null {
 const fieldParams = (d: Draft) => [d.summary.trim(), d.period_start, d.period_end, d.source.trim() || null]
 
 // ---------------------------------------------------------------------------
+// Markdown: headings, bold, italic, code, links, lists, quotes and tables.
+// Builds elements (never raw HTML). Pages can't open links, so a link shows its address.
+
+function inline(text: string): any[] {
+  const out: any[] = []
+  const re = /`([^`]+)`|\*\*(.+?)\*\*|\*([^*\s](?:[^*]*[^*\s])?)\*|\[([^\]]+)\]\(([^)\s]+)\)/g
+  let last = 0
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    if (m.index > last) out.push(text.slice(last, m.index))
+    const end = re.lastIndex
+    if (m[1] !== undefined) out.push(<code>{m[1]}</code>)
+    else if (m[2] !== undefined) out.push(<strong>{inline(m[2])}</strong>)
+    else if (m[3] !== undefined) out.push(<em>{inline(m[3])}</em>)
+    else out.push(<>{inline(m[4])} (<code className='link'>{m[5]}</code>)</>)
+    re.lastIndex = last = end
+  }
+  if (last < text.length) out.push(text.slice(last))
+  return out
+}
+
+const cells = (line: string) => line.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim())
+const isDivider = (line?: string) => !!line && line.includes('|') && /^[\s|:-]+$/.test(line) && line.includes('-')
+const BULLET = /^\s*[-*+]\s+/
+const NUMBER = /^\s*(\d+)[.)]\s+/
+const startsBlock = (line: string) => /^\s*(```|#{1,6}\s|>)/.test(line) || BULLET.test(line) || NUMBER.test(line)
+
+function Markdown({ text }: { text: string }) {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n')
+  const out: any[] = []
+  let i = 0
+  while (i < lines.length) {
+    const line = lines[i]
+    if (!line.trim()) {
+      i++
+    } else if (/^\s*```/.test(line)) {
+      const code: string[] = []
+      for (i++; i < lines.length && !/^\s*```/.test(lines[i]); i++) code.push(lines[i])
+      i++
+      out.push(<pre><code>{code.join('\n')}</code></pre>)
+    } else if (/^\s*#{1,6}\s/.test(line)) {
+      const m = line.match(/^\s*(#+)\s+(.*)$/)!
+      out.push(m[1].length <= 2 ? <h4>{inline(m[2])}</h4> : <h5>{inline(m[2])}</h5>)
+      i++
+    } else if (line.includes('|') && isDivider(lines[i + 1])) {
+      const head = cells(line)
+      const rows: string[][] = []
+      for (i += 2; i < lines.length && lines[i].includes('|'); i++) rows.push(cells(lines[i]))
+      out.push(
+        <div className='table'>
+          <table>
+            <thead><tr>{head.map(c => <th scope='col'>{inline(c)}</th>)}</tr></thead>
+            <tbody>{rows.map(r => <tr>{r.map(c => <td>{inline(c)}</td>)}</tr>)}</tbody>
+          </table>
+        </div>,
+      )
+    } else if (/^\s*>/.test(line)) {
+      const quote: string[] = []
+      for (; i < lines.length && /^\s*>/.test(lines[i]); i++) quote.push(lines[i].replace(/^\s*>\s?/, ''))
+      out.push(<blockquote>{inline(quote.join('\n'))}</blockquote>)
+    } else if (BULLET.test(line) || NUMBER.test(line)) {
+      const marker = BULLET.test(line) ? BULLET : NUMBER
+      const start = Number(line.match(NUMBER)?.[1] ?? 1)
+      const items: any[] = []
+      for (; i < lines.length && marker.test(lines[i]); i++) items.push(<li>{inline(lines[i].replace(marker, ''))}</li>)
+      out.push(marker === BULLET ? <ul>{items}</ul> : <ol start={start}>{items}</ol>)
+    } else {
+      const para = [line]
+      for (i++; i < lines.length && lines[i].trim() && !startsBlock(lines[i]) && !(lines[i].includes('|') && isDivider(lines[i + 1])); i++) para.push(lines[i])
+      out.push(<p>{inline(para.join('\n'))}</p>)
+    }
+  }
+  return <div className='md'>{out}</div>
+}
+
+/** Markdown as one plain line of text, for the list. */
+const plain = (text: string | null) =>
+  (text ?? '')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/^\s*(#{1,6}|>|[-*+]|\d+[.)])\s+/gm, '')
+    .replace(/(\*\*|`)/g, '')
+    .replace(/\s+/g, ' ')
+
+// ---------------------------------------------------------------------------
 // Form (used to add and to edit)
 
 function TrendForm({
@@ -170,7 +253,7 @@ function TrendForm({
   return (
     <form className='trend-form' onSubmit={submit} noValidate>
       <label>
-        Summary (what is gaining attention)
+        Summary (what is gaining attention; markdown works)
         <textarea value={draft.summary} onChange={set('summary')} disabled={busy} autoFocus />
       </label>
       <div className='row'>
@@ -270,7 +353,7 @@ function Details({
         </div>
       </header>
 
-      <div className='full'>{trend.summary || <span className='muted'>No summary.</span>}</div>
+      {trend.summary ? <Markdown text={trend.summary} /> : <span className='muted'>No summary.</span>}
 
       <section>
         <h3>Source</h3>
@@ -329,7 +412,16 @@ body { padding: 0; }
 .trends .delete:not(:disabled) { color: var(--mx-danger); }
 .trends h2 { margin: 0; font-size: 1.25rem; }
 .trends h3 { margin: 0 0 4px; font-size: .75rem; text-transform: uppercase; letter-spacing: .04em; color: var(--mx-muted); }
-.trends .full { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .9375rem; line-height: 1.65; }
+.trends .md { font-size: .9375rem; line-height: 1.65; overflow-wrap: anywhere; }
+.trends .md > * { margin: 0 0 12px; }
+.trends .md > :last-child { margin-bottom: 0; }
+.trends .md p, .trends .md blockquote { white-space: pre-wrap; }
+.trends .md h4 { font-size: 1.0625rem; margin-top: 20px; }
+.trends .md h5 { font-size: .9375rem; margin-top: 16px; }
+.trends .md > :first-child { margin-top: 0; }
+.trends .md ul, .trends .md ol { padding-left: 20px; }
+.trends .md blockquote { padding-left: 12px; border-left: 2px solid var(--mx-border); color: var(--mx-muted); }
+.trends .md .table { overflow-x: auto; }
 .trends .link { user-select: all; overflow-wrap: anywhere; }
 .trends .ideas { margin: 0; padding-left: 18px; }
 .trends .saved { color: #15803d; }
@@ -419,7 +511,7 @@ export default function Page() {
   }
 
   async function remove(trend: Trend) {
-    if (!confirm(`Delete this trend?\n\n“${shorten(trend.summary)}”\n\nThis cannot be undone.`)) return
+    if (!confirm(`Delete this trend?\n\n“${shorten(plain(trend.summary))}”\n\nThis cannot be undone.`)) return
     setDeleting(true)
     setDeleteError(null)
     setNotice(null)
@@ -499,7 +591,7 @@ export default function Page() {
                       <span>{period(t)}</span>
                       {t.idea_count ? <span>{nf.format(t.idea_count)} {t.idea_count === 1 ? 'idea' : 'ideas'}</span> : null}
                     </span>
-                    <span className='snippet'>{shorten(t.summary, 200) || 'No summary'}</span>
+                    <span className='snippet'>{shorten(plain(t.summary), 200) || 'No summary'}</span>
                   </button>
                   <div className='actions'>
                     <button type='button' className='secondary' disabled={(current && editing) || deleting} onClick={() => edit(t.id)}>
